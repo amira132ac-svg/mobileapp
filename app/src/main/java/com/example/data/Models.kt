@@ -1,0 +1,307 @@
+package com.example.data
+
+import androidx.annotation.Keep
+
+sealed interface UiState<out T> {
+    data object Loading : UiState<Nothing>
+    data class Success<T>(val data: T) : UiState<T>
+    data class Error(val message: String) : UiState<Nothing>
+}
+
+enum class SeasonStatus(val labelFa: String) {
+    REGISTRATION_OPEN("ثبت‌نام باز"),
+    ACTIVE("در حال برگزاری"),
+    COMPLETED("پایان یافته"),
+    ARCHIVED("آرشیو شده");
+
+    companion object {
+        fun fromRaw(raw: String): SeasonStatus =
+            entries.firstOrNull { it.name == raw } ?: REGISTRATION_OPEN
+    }
+}
+
+enum class TeamStatus(val labelFa: String) {
+    PENDING("در انتظار بررسی"),
+    APPROVED("تأیید شده"),
+    NEEDS_CORRECTION("نیاز به اصلاح"),
+    REJECTED("رد شده");
+
+    companion object {
+        fun fromRaw(raw: String): TeamStatus =
+            entries.firstOrNull { it.name == raw } ?: PENDING
+    }
+}
+
+enum class PlatformType(val labelFa: String) {
+    PS5("پلی‌استیشن ۵"),
+    XBOX("ایکس‌باکس"),
+    PC("کامپیوتر (PC)"),
+    CROSSPLAY("کراس‌پلی");
+
+    companion object {
+        fun fromRaw(raw: String): PlatformType =
+            entries.firstOrNull { it.name == raw } ?: CROSSPLAY
+    }
+}
+
+enum class PlayerPosition(val labelFa: String, val shortCode: String) {
+    GK("دروازه‌بان", "GK"),
+    DEF("مدافع", "DEF"),
+    MID("هافبک", "MID"),
+    FWD("مهاجم", "FWD");
+
+    companion object {
+        fun fromRaw(raw: String): PlayerPosition =
+            entries.firstOrNull { it.name == raw } ?: MID
+    }
+}
+
+enum class PlayerRole(val labelFa: String) {
+    CAPTAIN("کاپیتان"),
+    VICE_CAPTAIN("نایب کاپیتان"),
+    PLAYER("بازیکن");
+
+    companion object {
+        fun fromRaw(raw: String): PlayerRole =
+            entries.firstOrNull { it.name == raw } ?: PLAYER
+    }
+}
+
+enum class MatchStatus(val labelFa: String) {
+    SCHEDULED("برنامه‌ریزی شده"),
+    LIVE("در حال برگزاری"),
+    COMPLETED("تأیید نهایی"),
+    POSTPONED("معوقه");
+
+    companion object {
+        fun fromRaw(raw: String): MatchStatus =
+            entries.firstOrNull { it.name == raw } ?: SCHEDULED
+    }
+}
+
+enum class AnnouncementCategory(val labelFa: String) {
+    GENERAL("عمومی"),
+    TOURNAMENT("سوپرلیگ"),
+    SCHEDULE("برنامه بازی‌ها"),
+    RULES("قوانین و مقررات"),
+    URGENT("فوری");
+
+    companion object {
+        fun fromRaw(raw: String): AnnouncementCategory =
+            entries.firstOrNull { it.name == raw } ?: GENERAL
+    }
+}
+
+enum class NotificationType(val labelFa: String) {
+    NEW_TEAM_REGISTRATION("درخواست ثبت تیم جدید"),
+    REGISTRATION_APPROVED("تأیید ثبت‌نام"),
+    REGISTRATION_REJECTED("رد ثبت‌نام"),
+    CORRECTION_REQUIRED("نیاز به اصلاح"),
+    MATCH_SCHEDULED("برنامه مسابقه جدید"),
+    MATCH_TIME_CHANGED("تغییر زمان مسابقه"),
+    RESULT_CONFIRMED("ثبت نتیجه رسمی"),
+    ANNOUNCEMENT("اطلاعیه مهم");
+
+    companion object {
+        fun fromRaw(raw: String): NotificationType =
+            entries.firstOrNull { it.name == raw } ?: ANNOUNCEMENT
+    }
+}
+
+@Keep
+data class UserProfile(
+    val id: String = "",
+    val userId: String = "",
+    val username: String = "",
+    val phone: String = "",
+    val displayName: String = "",
+    val email: String = "",
+    val eaId: String = "",
+    val contactHandle: String? = null,
+    val createdAt: Long? = null,
+    val updatedAt: Long? = null
+)
+
+@Keep
+data class AdminRecord(
+    val id: String = "",
+    val uid: String = "",
+    val email: String = "",
+    val addedBy: String = "",
+    val createdAt: Long? = null
+)
+
+@Keep
+data class Season(
+    val id: String = "",
+    val name: String = "",
+    val code: String = "",
+    val status: String = SeasonStatus.REGISTRATION_OPEN.name,
+    val registrationStart: String = "",
+    val registrationEnd: String = "",
+    val maxTeams: Long = 16L,
+    val description: String? = null,
+    val visibility: String = "PUBLIC",
+    val createdBy: String = "",
+    val createdAt: Long? = null,
+    val updatedAt: Long? = null
+) {
+    val statusEnum: SeasonStatus get() = SeasonStatus.fromRaw(status)
+}
+
+@Keep
+data class LeagueGroup(
+    val id: String = "",
+    val seasonId: String = "",
+    val name: String = "",
+    val orderIndex: Long = 0L,
+    val maxTeams: Long = 8L,
+    val visibility: String = "PUBLIC",
+    val createdAt: Long? = null,
+    val updatedAt: Long? = null
+)
+
+@Keep
+data class Team(
+    val id: String = "",
+    val seasonId: String = "",
+    val managerId: String = "",
+    val managerName: String = "",
+    val name: String = "",
+    val shortTag: String = "",
+    val normalizedName: String = "",
+    val logoBase64: String? = null,
+    val accentColorHex: String = "#1D6BFF",
+    val clubBio: String? = null,
+    val platform: String = PlatformType.CROSSPLAY.name,
+    val status: String = TeamStatus.PENDING.name,
+    val reviewNote: String? = null,
+    val groupId: String? = null,
+    val playerCount: Long = 0L,
+    val visibility: String = "PUBLIC",
+    val createdAt: Long? = null,
+    val updatedAt: Long? = null
+) {
+    val statusEnum: TeamStatus get() = TeamStatus.fromRaw(status)
+    val platformEnum: PlatformType get() = PlatformType.fromRaw(platform)
+}
+
+@Keep
+data class Player(
+    val id: String = "",
+    val teamId: String = "",
+    val seasonId: String = "",
+    val managerId: String = "",
+    val fullName: String = "",
+    val gamertag: String = "",
+    val position: String = PlayerPosition.MID.name,
+    val jerseyNumber: Long = 10L,
+    val role: String = PlayerRole.PLAYER.name,
+    val visibility: String = "PUBLIC",
+    val createdAt: Long? = null,
+    val updatedAt: Long? = null
+) {
+    val positionEnum: PlayerPosition get() = PlayerPosition.fromRaw(position)
+    val roleEnum: PlayerRole get() = PlayerRole.fromRaw(role)
+}
+
+@Keep
+data class Match(
+    val id: String = "",
+    val seasonId: String = "",
+    val groupId: String = "",
+    val matchweek: Long = 1L,
+    val homeTeamId: String = "",
+    val homeTeamName: String = "",
+    val homeTeamTag: String = "",
+    val awayTeamId: String = "",
+    val awayTeamName: String = "",
+    val awayTeamTag: String = "",
+    val scheduledDateText: String = "",
+    val scheduledTimeText: String = "",
+    val status: String = MatchStatus.SCHEDULED.name,
+    val homeScore: Long = 0L,
+    val awayScore: Long = 0L,
+    val confirmedBy: String? = null,
+    val notes: String? = null,
+    val visibility: String = "PUBLIC",
+    val createdAt: Long? = null,
+    val updatedAt: Long? = null
+) {
+    val statusEnum: MatchStatus get() = MatchStatus.fromRaw(status)
+}
+
+@Keep
+data class ResultAuditLog(
+    val id: String = "",
+    val matchId: String = "",
+    val seasonId: String = "",
+    val matchLabel: String = "",
+    val previousHomeScore: Long = 0L,
+    val previousAwayScore: Long = 0L,
+    val previousStatus: String = MatchStatus.SCHEDULED.name,
+    val newHomeScore: Long = 0L,
+    val newAwayScore: Long = 0L,
+    val newStatus: String = MatchStatus.COMPLETED.name,
+    val changedByUid: String = "",
+    val changedByEmail: String = "",
+    val reason: String? = null,
+    val createdAt: Long? = null
+)
+
+@Keep
+data class Announcement(
+    val id: String = "",
+    val title: String = "",
+    val description: String = "",
+    val category: String = AnnouncementCategory.GENERAL.name,
+    val imageBase64: String? = null,
+    val pinned: Boolean = false,
+    val seasonId: String? = null,
+    val authorId: String = "",
+    val authorName: String = "",
+    val visibility: String = "PUBLIC",
+    val createdAt: Long? = null,
+    val updatedAt: Long? = null
+) {
+    val categoryEnum: AnnouncementCategory get() = AnnouncementCategory.fromRaw(category)
+}
+
+@Keep
+data class NotificationItem(
+    val id: String = "",
+    val title: String = "",
+    val body: String = "",
+    val type: String = NotificationType.ANNOUNCEMENT.name,
+    val relatedId: String? = null,
+    val seen: Boolean = false,
+    val createdAt: Long? = null
+) {
+    val typeEnum: NotificationType get() = NotificationType.fromRaw(type)
+}
+
+data class StandingRow(
+    val rank: Int,
+    val teamId: String,
+    val teamName: String,
+    val teamTag: String,
+    val accentColorHex: String,
+    val logoBase64: String?,
+    val played: Int,
+    val won: Int,
+    val drawn: Int,
+    val lost: Int,
+    val goalsFor: Int,
+    val goalsAgainst: Int,
+    val goalDifference: Int,
+    val points: Int,
+    val form: List<Char>
+)
+
+data class SeasonHistoricalSummary(
+    val season: Season,
+    val approvedTeamsCount: Int,
+    val completedMatchesCount: Int,
+    val totalGoals: Int,
+    val leaderName: String?
+)
