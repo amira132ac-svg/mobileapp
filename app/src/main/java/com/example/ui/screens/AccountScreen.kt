@@ -128,9 +128,9 @@ fun AccountScreen(
                 ) {
                     Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, tint = ChampionGold, modifier = Modifier.size(28.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("پنل مدیریت سوپرلیگ", style = MaterialTheme.typography.titleMedium, color = ChampionGold, fontWeight = FontWeight.Bold)
+                        Text("پنل مدیریت TMPROCLUBS", style = MaterialTheme.typography.titleMedium, color = ChampionGold, fontWeight = FontWeight.Bold)
                         Text(
-                            text = "بررسی و تأیید تیم‌ها، مدیریت فصل‌ها، گروه‌ها، ثبت نتایج رسمی و انتشار اخبار",
+                            text = "ساخت و ویرایش رویدادها، آپلود کاور، مدیریت صفحه اصلی، تأیید تیم‌ها و ثبت نتایج رسمی",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )

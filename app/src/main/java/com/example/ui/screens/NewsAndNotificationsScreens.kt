@@ -80,7 +80,7 @@ fun NewsScreen(
                     EmptyStatePanel(
                         icon = Icons.Rounded.Newspaper,
                         title = "خبری در این دسته‌بندی وجود ندارد",
-                        message = "اخبار رسمی و اطلاعیه‌های سوپرلیگ توسط مدیریت مسابقات منتشر می‌شوند.",
+                        message = "اخبار رسمی و اطلاعیه‌های پلتفرم TMPROCLUBS توسط مدیریت مسابقات منتشر می‌شوند.",
                         actionLabel = if (isAdmin) "انتشار اطلاعیه جدید" else null,
                         onActionClick = if (isAdmin) onOpenAdminNews else null
                     )

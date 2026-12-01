@@ -78,6 +78,13 @@ class TmProClubsViewModel(
     val seasonsState: StateFlow<UiState<List<Season>>> =
         repository.observeSeasons(currentUserId).toSafeStateFlow("seasons")
 
+    val platformHomeConfigState: StateFlow<UiState<PlatformHomeConfig>> =
+        repository.observePlatformHomeConfig().toSafeStateFlow("platformHomeConfig")
+
+    val platformHomeConfig: StateFlow<PlatformHomeConfig> = platformHomeConfigState
+        .map { (it as? UiState.Success)?.data ?: PlatformHomeConfig() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), PlatformHomeConfig())
+
     val groupsState: StateFlow<UiState<List<LeagueGroup>>> =
         repository.observeGroups(currentUserId).toSafeStateFlow("groups")
 
@@ -154,12 +161,18 @@ class TmProClubsViewModel(
     fun refreshData() {
         SupabaseClientManager.notifyDataChanged()
         checkDatabaseHealth()
-        _snackbarMessage.tryEmit("اطلاعات و وضعیت جداول Supabase بروزرسانی شد.")
+        _snackbarMessage.tryEmit("اطلاعات و وضعیت سرور Supabase بروزرسانی شد.")
     }
 
-    val activeOrSelectedSeason: StateFlow<Season?> = combine(seasonsState, selectedSeasonId) { state, selectedId ->
+    val activeOrSelectedSeason: StateFlow<Season?> = combine(
+        seasonsState,
+        selectedSeasonId,
+        platformHomeConfig
+    ) { state, selectedId, homeConfig ->
         val list = (state as? UiState.Success)?.data.orEmpty()
         list.firstOrNull { it.id == selectedId }
+            ?: list.firstOrNull { it.id == homeConfig.featuredEventId }
+            ?: list.firstOrNull { it.featuredOnHome }
             ?: list.firstOrNull { it.statusEnum == SeasonStatus.ACTIVE }
             ?: list.firstOrNull { it.statusEnum == SeasonStatus.REGISTRATION_OPEN }
             ?: list.firstOrNull()
@@ -232,7 +245,7 @@ class TmProClubsViewModel(
     ) {
         val managerName = (userProfileState.value as? UiState.Success)?.data?.displayName
             ?.takeIf { it.isNotBlank() } ?: currentUserDisplayName.ifBlank { "مدیر تیم" }
-        launchAction("درخواست ثبت تیم با موفقیت در Supabase ثبت و به دست ادمین رسید.", onDone) {
+        launchAction("درخواست ثبت تیم با موفقیت در Supabase ثبت و برای بررسی ادمین ارسال شد.", onDone) {
             repository.registerTeam(
                 seasonId = seasonId,
                 managerName = managerName,
@@ -332,33 +345,160 @@ class TmProClubsViewModel(
         }
     }
 
-    // --- ADMIN COMPETITION ACTIONS ---
+    // --- ADMIN EVENT & HOMEPAGE MANAGEMENT ---
 
-    fun createSeason(
+    fun createEvent(
         name: String,
         code: String,
+        eventType: EventType,
+        customTypeLabel: String?,
+        status: SeasonStatus,
+        registrationEnabled: Boolean,
         registrationStart: String,
         registrationEnd: String,
         maxTeams: Int,
+        minPlayers: Int,
+        maxPlayers: Int,
+        platformRequirement: PlatformType,
+        formatLabel: String?,
+        entryInfo: String?,
+        prizeInfo: String?,
+        rulesSummary: String?,
         description: String?,
+        featuredOnHome: Boolean,
+        displayOrder: Int,
+        coverImageBytes: ByteArray?,
         onDone: () -> Unit = {}
     ) {
-        launchAction("فصل جدید با موفقیت ایجاد شد.", onDone) {
-            adminRepository.createSeason(name, code, registrationStart, registrationEnd, maxTeams, description)
+        launchAction("رویداد جدید با موفقیت ایجاد و منتشر شد.", onDone) {
+            adminRepository.createEvent(
+                name = name,
+                code = code,
+                eventType = eventType,
+                customTypeLabel = customTypeLabel,
+                status = status,
+                registrationEnabled = registrationEnabled,
+                registrationStart = registrationStart,
+                registrationEnd = registrationEnd,
+                maxTeams = maxTeams,
+                minPlayers = minPlayers,
+                maxPlayers = maxPlayers,
+                platformRequirement = platformRequirement,
+                formatLabel = formatLabel,
+                entryInfo = entryInfo,
+                prizeInfo = prizeInfo,
+                rulesSummary = rulesSummary,
+                description = description,
+                featuredOnHome = featuredOnHome,
+                displayOrder = displayOrder,
+                coverImageBytes = coverImageBytes
+            )
+        }
+    }
+
+    fun updateEvent(
+        existing: Season,
+        name: String,
+        code: String,
+        eventType: EventType,
+        customTypeLabel: String?,
+        status: SeasonStatus,
+        registrationEnabled: Boolean,
+        registrationStart: String,
+        registrationEnd: String,
+        maxTeams: Int,
+        minPlayers: Int,
+        maxPlayers: Int,
+        platformRequirement: PlatformType,
+        formatLabel: String?,
+        entryInfo: String?,
+        prizeInfo: String?,
+        rulesSummary: String?,
+        description: String?,
+        featuredOnHome: Boolean,
+        displayOrder: Int,
+        newCoverImageBytes: ByteArray?,
+        removeCoverImage: Boolean,
+        onDone: () -> Unit = {}
+    ) {
+        launchAction("تغییرات رویداد با موفقیت ذخیره شد.", onDone) {
+            adminRepository.updateEvent(
+                existing = existing,
+                name = name,
+                code = code,
+                eventType = eventType,
+                customTypeLabel = customTypeLabel,
+                status = status,
+                registrationEnabled = registrationEnabled,
+                registrationStart = registrationStart,
+                registrationEnd = registrationEnd,
+                maxTeams = maxTeams,
+                minPlayers = minPlayers,
+                maxPlayers = maxPlayers,
+                platformRequirement = platformRequirement,
+                formatLabel = formatLabel,
+                entryInfo = entryInfo,
+                prizeInfo = prizeInfo,
+                rulesSummary = rulesSummary,
+                description = description,
+                featuredOnHome = featuredOnHome,
+                displayOrder = displayOrder,
+                newCoverImageBytes = newCoverImageBytes,
+                removeCoverImage = removeCoverImage
+            )
         }
     }
 
     fun updateSeasonStatus(seasonId: String, newStatus: SeasonStatus) {
-        launchAction("وضعیت فصل به «${newStatus.labelFa}» تغییر یافت.") {
+        launchAction("وضعیت رویداد به «${newStatus.labelFa}» تغییر یافت.") {
             adminRepository.updateSeasonStatus(seasonId, newStatus)
         }
     }
 
-    fun deleteSeason(seasonId: String) {
-        launchAction("فصل از دیتابیس حذف شد.") {
-            adminRepository.deleteSeason(seasonId)
+    fun updateEventRegistrationEnabled(eventId: String, enabled: Boolean) {
+        val msg = if (enabled) "ثبت‌نام تیم‌ها برای این رویداد باز شد." else "ثبت‌نام تیم‌ها برای این رویداد بسته شد."
+        launchAction(msg) {
+            adminRepository.updateEventRegistrationEnabled(eventId, enabled)
         }
     }
+
+    fun updateEventFeatured(eventId: String, featured: Boolean) {
+        val msg = if (featured) "رویداد در بخش ویژه صفحه اصلی قرار گرفت." else "رویداد از بخش ویژه برداشته شد."
+        launchAction(msg) {
+            adminRepository.updateEventFeatured(eventId, featured)
+        }
+    }
+
+    fun deleteSeason(season: Season) {
+        launchAction("رویداد از دیتابیس حذف شد.") {
+            adminRepository.deleteSeason(season)
+        }
+    }
+
+    fun updatePlatformHomeConfig(
+        heroTitle: String,
+        heroSubtitle: String,
+        bannerNotice: String?,
+        showStatsStrip: Boolean,
+        showUpcomingMatches: Boolean,
+        showNewsSection: Boolean,
+        featuredEventId: String?,
+        onDone: () -> Unit = {}
+    ) {
+        launchAction("تنظیمات صفحه اصلی پلتفرم ذخیره و اعمال شد.", onDone) {
+            adminRepository.updatePlatformHomeConfig(
+                heroTitle = heroTitle,
+                heroSubtitle = heroSubtitle,
+                bannerNotice = bannerNotice,
+                showStatsStrip = showStatsStrip,
+                showUpcomingMatches = showUpcomingMatches,
+                showNewsSection = showNewsSection,
+                featuredEventId = featuredEventId
+            )
+        }
+    }
+
+    // --- ADMIN COMPETITION ACTIONS ---
 
     fun createGroup(seasonId: String, name: String, orderIndex: Int, maxTeams: Int, onDone: () -> Unit = {}) {
         launchAction("گروه «$name» ایجاد شد.", onDone) {
@@ -475,7 +615,7 @@ class TmProClubsViewModel(
         onDone: () -> Unit = {}
     ) {
         val authorName = (userProfileState.value as? UiState.Success)?.data?.displayName
-            ?.takeIf { it.isNotBlank() } ?: "مدیریت سوپرلیگ"
+            ?.takeIf { it.isNotBlank() } ?: "مدیریت TMPROCLUBS"
         val managerIds = if (broadcastNotification) {
             (adminAllTeamsState.value as? UiState.Success)?.data
                 ?.map { it.managerId }?.distinct().orEmpty()

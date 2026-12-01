@@ -40,15 +40,29 @@ class AdminCompetitionRepository {
         }
     }
 
-    // --- SEASONS ---
+    // --- FLEXIBLE PLATFORM EVENTS (stored in public.seasons) ---
 
-    suspend fun createSeason(
+    suspend fun createEvent(
         name: String,
         code: String,
+        eventType: EventType,
+        customTypeLabel: String?,
+        status: SeasonStatus,
+        registrationEnabled: Boolean,
         registrationStart: String,
         registrationEnd: String,
         maxTeams: Int,
-        description: String?
+        minPlayers: Int,
+        maxPlayers: Int,
+        platformRequirement: PlatformType,
+        formatLabel: String?,
+        entryInfo: String?,
+        prizeInfo: String?,
+        rulesSummary: String?,
+        description: String?,
+        featuredOnHome: Boolean,
+        displayOrder: Int,
+        coverImageBytes: ByteArray?
     ): Result<String> {
         return try {
             val uid = requireAdminUid()
@@ -57,24 +71,144 @@ class AdminCompetitionRepository {
             val cleanStart = registrationStart.trim()
             val cleanEnd = registrationEnd.trim()
             val cleanDesc = description?.trim()?.takeIf { it.isNotEmpty() }
+            val cleanCustomType = customTypeLabel?.trim()?.takeIf { it.isNotEmpty() }
+            val cleanFormat = formatLabel?.trim()?.takeIf { it.isNotEmpty() }
+            val cleanEntry = entryInfo?.trim()?.takeIf { it.isNotEmpty() }
+            val cleanPrize = prizeInfo?.trim()?.takeIf { it.isNotEmpty() }
+            val cleanRules = rulesSummary?.trim()?.takeIf { it.isNotEmpty() }
 
-            require(cleanName.length in 2..80) { "نام فصل باید بین ۲ تا ۸۰ کاراکتر باشد." }
-            require(cleanCode.length in 1..16) { "کد فصل باید بین ۱ تا ۱۶ کاراکتر باشد." }
+            require(cleanName.length in 2..80) { "عنوان رویداد باید بین ۲ تا ۸۰ کاراکتر باشد." }
+            require(cleanCode.length in 1..16) { "کد رویداد باید بین ۱ تا ۱۶ کاراکتر باشد." }
+            require(maxTeams in 2..256) { "حداکثر تیم‌ها باید بین ۲ تا ۲۵۶ باشد." }
+
+            var uploadedUrl: String? = null
+            var uploadedPath: String? = null
+            if (coverImageBytes != null && coverImageBytes.isNotEmpty()) {
+                val (url, path) = SupabaseClientManager.uploadEventCoverImage(coverImageBytes, cleanCode)
+                uploadedUrl = url
+                uploadedPath = path
+            }
 
             val payload = JSONObject().apply {
                 put("name", cleanName)
                 put("code", cleanCode)
-                put("status", SeasonStatus.REGISTRATION_OPEN.name)
+                put("status", status.name)
                 put("registration_start", cleanStart)
                 put("registration_end", cleanEnd)
                 put("max_teams", maxTeams)
-                if (cleanDesc != null) put("description", cleanDesc)
+                put("description", cleanDesc ?: JSONObject.NULL)
                 put("visibility", "PUBLIC")
                 put("created_by", uid)
+                put("event_type", eventType.name)
+                put("custom_type_label", cleanCustomType ?: JSONObject.NULL)
+                put("cover_image_url", uploadedUrl ?: JSONObject.NULL)
+                put("cover_image_path", uploadedPath ?: JSONObject.NULL)
+                put("featured_on_home", featuredOnHome)
+                put("display_order", displayOrder)
+                put("registration_enabled", registrationEnabled)
+                put("format_label", cleanFormat ?: JSONObject.NULL)
+                put("platform_requirement", platformRequirement.name)
+                put("min_players", minPlayers.coerceIn(1, 50))
+                put("max_players", maxPlayers.coerceIn(minPlayers.coerceIn(1, 50), 60))
+                put("entry_info", cleanEntry ?: JSONObject.NULL)
+                put("prize_info", cleanPrize ?: JSONObject.NULL)
+                put("rules_summary", cleanRules ?: JSONObject.NULL)
             }
             val arr = SupabaseClientManager.insertRow("seasons", payload)
             val id = if (arr.length() > 0) arr.getJSONObject(0).optString("id", "") else ""
             Result.success(id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateEvent(
+        existing: Season,
+        name: String,
+        code: String,
+        eventType: EventType,
+        customTypeLabel: String?,
+        status: SeasonStatus,
+        registrationEnabled: Boolean,
+        registrationStart: String,
+        registrationEnd: String,
+        maxTeams: Int,
+        minPlayers: Int,
+        maxPlayers: Int,
+        platformRequirement: PlatformType,
+        formatLabel: String?,
+        entryInfo: String?,
+        prizeInfo: String?,
+        rulesSummary: String?,
+        description: String?,
+        featuredOnHome: Boolean,
+        displayOrder: Int,
+        newCoverImageBytes: ByteArray?,
+        removeCoverImage: Boolean
+    ): Result<Unit> {
+        return try {
+            requireAdminUid()
+            val cleanName = name.trim()
+            val cleanCode = code.trim().uppercase()
+            val cleanStart = registrationStart.trim()
+            val cleanEnd = registrationEnd.trim()
+            val cleanDesc = description?.trim()?.takeIf { it.isNotEmpty() }
+            val cleanCustomType = customTypeLabel?.trim()?.takeIf { it.isNotEmpty() }
+            val cleanFormat = formatLabel?.trim()?.takeIf { it.isNotEmpty() }
+            val cleanEntry = entryInfo?.trim()?.takeIf { it.isNotEmpty() }
+            val cleanPrize = prizeInfo?.trim()?.takeIf { it.isNotEmpty() }
+            val cleanRules = rulesSummary?.trim()?.takeIf { it.isNotEmpty() }
+
+            require(cleanName.length in 2..80) { "عنوان رویداد باید بین ۲ تا ۸۰ کاراکتر باشد." }
+            require(cleanCode.length in 1..16) { "کد رویداد باید بین ۱ تا ۱۶ کاراکتر باشد." }
+            require(maxTeams in 2..256) { "حداکثر تیم‌ها باید بین ۲ تا ۲۵۶ باشد." }
+
+            var finalCoverUrl: String? = existing.coverImageUrl
+            var finalCoverPath: String? = existing.coverImagePath
+            val oldPath = existing.coverImagePath
+
+            if (newCoverImageBytes != null && newCoverImageBytes.isNotEmpty()) {
+                val (url, path) = SupabaseClientManager.uploadEventCoverImage(newCoverImageBytes, cleanCode)
+                finalCoverUrl = url
+                finalCoverPath = path
+                if (!oldPath.isNullOrBlank() && oldPath != path) {
+                    SupabaseClientManager.deleteEventCoverImage(oldPath)
+                }
+            } else if (removeCoverImage) {
+                finalCoverUrl = null
+                finalCoverPath = null
+                if (!oldPath.isNullOrBlank()) {
+                    SupabaseClientManager.deleteEventCoverImage(oldPath)
+                }
+            }
+
+            val payload = JSONObject().apply {
+                put("name", cleanName)
+                put("code", cleanCode)
+                put("status", status.name)
+                put("registration_start", cleanStart)
+                put("registration_end", cleanEnd)
+                put("max_teams", maxTeams)
+                put("description", cleanDesc ?: JSONObject.NULL)
+                put("event_type", eventType.name)
+                put("custom_type_label", cleanCustomType ?: JSONObject.NULL)
+                put("cover_image_url", finalCoverUrl ?: JSONObject.NULL)
+                put("cover_image_path", finalCoverPath ?: JSONObject.NULL)
+                put("featured_on_home", featuredOnHome)
+                put("display_order", displayOrder)
+                put("registration_enabled", registrationEnabled)
+                put("format_label", cleanFormat ?: JSONObject.NULL)
+                put("platform_requirement", platformRequirement.name)
+                put("min_players", minPlayers.coerceIn(1, 50))
+                put("max_players", maxPlayers.coerceIn(minPlayers.coerceIn(1, 50), 60))
+                put("entry_info", cleanEntry ?: JSONObject.NULL)
+                put("prize_info", cleanPrize ?: JSONObject.NULL)
+                put("rules_summary", cleanRules ?: JSONObject.NULL)
+            }
+            SupabaseClientManager.updateRows("seasons", mapOf("id" to "eq.${existing.id}"), payload)
+            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -98,10 +232,83 @@ class AdminCompetitionRepository {
         }
     }
 
-    suspend fun deleteSeason(seasonId: String): Result<Unit> {
+    suspend fun updateEventRegistrationEnabled(eventId: String, enabled: Boolean): Result<Unit> {
         return try {
             requireAdminUid()
-            SupabaseClientManager.deleteRows("seasons", mapOf("id" to "eq.$seasonId"))
+            SupabaseClientManager.updateRows(
+                "seasons",
+                mapOf("id" to "eq.$eventId"),
+                JSONObject().put("registration_enabled", enabled)
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateEventFeatured(eventId: String, featured: Boolean): Result<Unit> {
+        return try {
+            requireAdminUid()
+            SupabaseClientManager.updateRows(
+                "seasons",
+                mapOf("id" to "eq.$eventId"),
+                JSONObject().put("featured_on_home", featured)
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSeason(season: Season): Result<Unit> {
+        return try {
+            requireAdminUid()
+            SupabaseClientManager.deleteRows("seasons", mapOf("id" to "eq.${season.id}"))
+            if (!season.coverImagePath.isNullOrBlank()) {
+                SupabaseClientManager.deleteEventCoverImage(season.coverImagePath)
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    // --- HOMEPAGE CONTENT SETTINGS (public.platform_settings) ---
+
+    suspend fun updatePlatformHomeConfig(
+        heroTitle: String,
+        heroSubtitle: String,
+        bannerNotice: String?,
+        showStatsStrip: Boolean,
+        showUpcomingMatches: Boolean,
+        showNewsSection: Boolean,
+        featuredEventId: String?
+    ): Result<Unit> {
+        return try {
+            requireAdminUid()
+            val cleanTitle = heroTitle.trim()
+            val cleanSubtitle = heroSubtitle.trim()
+            val cleanNotice = bannerNotice?.trim()?.takeIf { it.isNotEmpty() }
+            require(cleanTitle.length in 2..120) { "عنوان صفحه اصلی باید بین ۲ تا ۱۲۰ کاراکتر باشد." }
+            require(cleanSubtitle.length in 2..240) { "زیرعنوان صفحه اصلی باید بین ۲ تا ۲۴۰ کاراکتر باشد." }
+
+            val payload = JSONObject().apply {
+                put("id", "homepage")
+                put("hero_title", cleanTitle)
+                put("hero_subtitle", cleanSubtitle)
+                put("banner_notice", cleanNotice ?: JSONObject.NULL)
+                put("show_stats_strip", showStatsStrip)
+                put("show_upcoming_matches", showUpcomingMatches)
+                put("show_news_section", showNewsSection)
+                put("featured_event_id", featuredEventId?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
+            }
+            SupabaseClientManager.insertRow("platform_settings", payload, upsert = true)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -121,7 +328,7 @@ class AdminCompetitionRepository {
         return try {
             requireAdminUid()
             val cleanName = name.trim()
-            require(seasonId.isNotBlank()) { "فصل انتخاب نشده است." }
+            require(seasonId.isNotBlank()) { "رویداد انتخاب نشده است." }
             require(cleanName.length in 1..60) { "نام گروه باید بین ۱ تا ۶۰ کاراکتر باشد." }
 
             val payload = JSONObject().apply {
@@ -172,7 +379,7 @@ class AdminCompetitionRepository {
             val (notifTitle, notifBody, notifType) = when (newStatus) {
                 TeamStatus.APPROVED -> Triple(
                     "تأیید ثبت‌نام تیم ${team.name}",
-                    "تبریک! ثبت‌نام تیم ${team.name} در سوپرلیگ تأیید شد.${cleanNote?.let { " توضیحات: $it" } ?: ""}",
+                    "تبریک! ثبت‌نام تیم ${team.name} در رویداد TMPROCLUBS تأیید شد.${cleanNote?.let { " توضیحات: $it" } ?: ""}",
                     NotificationType.REGISTRATION_APPROVED
                 )
                 TeamStatus.REJECTED -> Triple(
@@ -182,7 +389,7 @@ class AdminCompetitionRepository {
                 )
                 TeamStatus.NEEDS_CORRECTION -> Triple(
                     "نیاز به اصلاح اطلاعات تیم ${team.name}",
-                    "مدیر مسابقات درخواست اصلاح اطلاعات تیم ${team.name} را ثبت کرده است.${cleanNote?.let { " موارد اصلاحی: $it" } ?: ""}",
+                    "مدیریت مسابقات درخواست اصلاح اطلاعات تیم ${team.name} را ثبت کرده است.${cleanNote?.let { " موارد اصلاحی: $it" } ?: ""}",
                     NotificationType.CORRECTION_REQUIRED
                 )
                 TeamStatus.PENDING -> Triple(
@@ -480,7 +687,7 @@ class AdminCompetitionRepository {
             val uid = requireAdminUid()
             val cleanTitle = title.trim()
             val cleanDesc = description.trim()
-            val cleanAuthor = authorName.trim().ifBlank { "مدیریت سوپرلیگ" }.take(60)
+            val cleanAuthor = authorName.trim().ifBlank { "مدیریت TMPROCLUBS" }.take(60)
             val cleanImg = imageBase64?.takeIf { it.isNotBlank() }
 
             val payload = JSONObject().apply {

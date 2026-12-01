@@ -100,7 +100,7 @@ fun TeamsScreen(
                             EmptyStatePanel(
                                 icon = Icons.Rounded.Shield,
                                 title = "هنوز تیم تأییدشده‌ای وجود ندارد",
-                                message = "مدیران تیم‌ها می‌توانند از دکمه ثبت‌نام تیم جدید برای حضور در فصل فعال اقدام کنند.",
+                                message = "مدیران تیم‌ها می‌توانند از دکمه ثبت‌نام تیم جدید برای حضور در رویدادهای باز پلتفرم اقدام کنند.",
                                 actionLabel = "ثبت‌نام تیم جدید",
                                 onActionClick = onOpenRegisterTeam
                             )
@@ -109,7 +109,7 @@ fun TeamsScreen(
                         items(filteredApproved, key = { it.id }) { team ->
                             TeamCardItem(
                                 team = team,
-                                seasonName = seasonNameMap[team.seasonId] ?: "سوپرلیگ",
+                                seasonName = seasonNameMap[team.seasonId] ?: "TMPROCLUBS",
                                 groupName = team.groupId?.let { groupNameMap[it] },
                                 actualPlayerCount = playerCountByTeam[team.id] ?: team.playerCount.toInt(),
                                 isManagerView = false,
@@ -125,7 +125,7 @@ fun TeamsScreen(
                             EmptyStatePanel(
                                 icon = Icons.Rounded.AddBusiness,
                                 title = "شما هنوز تیمی ثبت نکرده‌اید",
-                                message = "تیم خود را در فصل باز سوپرلیگ ثبت کنید، لیست بازیکنان را اضافه نمایید و وضعیت تأیید را به‌صورت لحظه‌ای دنبال کنید.",
+                                message = "تیم خود را در رویدادهای باز پلتفرم TMPROCLUBS ثبت کنید، لیست بازیکنان را اضافه نمایید و وضعیت تأیید را به‌صورت لحظه‌ای دنبال کنید.",
                                 actionLabel = "ثبت اولین تیم",
                                 onActionClick = onOpenRegisterTeam
                             )
@@ -134,7 +134,7 @@ fun TeamsScreen(
                         items(myTeams, key = { it.id }) { team ->
                             TeamCardItem(
                                 team = team,
-                                seasonName = seasonNameMap[team.seasonId] ?: "سوپرلیگ",
+                                seasonName = seasonNameMap[team.seasonId] ?: "TMPROCLUBS",
                                 groupName = team.groupId?.let { groupNameMap[it] },
                                 actualPlayerCount = playerCountByTeam[team.id] ?: team.playerCount.toInt(),
                                 isManagerView = true,

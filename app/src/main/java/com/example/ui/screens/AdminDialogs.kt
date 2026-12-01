@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -19,6 +20,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -26,98 +30,472 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.*
 import com.example.ui.components.ErrorBanner
+import com.example.ui.components.EventCoverImage
 import com.example.ui.components.toFa
 import com.example.ui.theme.*
 
+data class EventEditorResult(
+    val name: String,
+    val code: String,
+    val eventType: EventType,
+    val customTypeLabel: String?,
+    val status: SeasonStatus,
+    val registrationEnabled: Boolean,
+    val registrationStart: String,
+    val registrationEnd: String,
+    val maxTeams: Int,
+    val minPlayers: Int,
+    val maxPlayers: Int,
+    val platformRequirement: PlatformType,
+    val formatLabel: String?,
+    val entryInfo: String?,
+    val prizeInfo: String?,
+    val rulesSummary: String?,
+    val description: String?,
+    val featuredOnHome: Boolean,
+    val displayOrder: Int,
+    val coverImageBytes: ByteArray?,
+    val removeCoverImage: Boolean
+)
+
 @Composable
-fun CreateSeasonDialog(
+fun EventEditorDialog(
+    existing: Season? = null,
     isBusy: Boolean,
     onDismiss: () -> Unit,
-    onSubmit: (name: String, code: String, start: String, end: String, maxTeams: Int, desc: String?) -> Unit
+    onSubmit: (EventEditorResult) -> Unit
 ) {
-    var name by remember { mutableStateOf("") }
-    var code by remember { mutableStateOf("S1") }
-    var regStart by remember { mutableStateOf("۱۴۰۵/۰۹/۱۰") }
-    var regEnd by remember { mutableStateOf("۱۴۰۵/۰۹/۲۵") }
-    var maxTeamsText by remember { mutableStateOf("16") }
-    var description by remember { mutableStateOf("") }
+    val context = LocalContext.current
+
+    var name by remember(existing) { mutableStateOf(existing?.name.orEmpty()) }
+    var code by remember(existing) { mutableStateOf(existing?.code ?: "TM1") }
+    var eventType by remember(existing) { mutableStateOf(existing?.eventTypeEnum ?: EventType.LEAGUE) }
+    var customTypeLabel by remember(existing) { mutableStateOf(existing?.customTypeLabel.orEmpty()) }
+    var status by remember(existing) { mutableStateOf(existing?.statusEnum ?: SeasonStatus.REGISTRATION_OPEN) }
+    var registrationEnabled by remember(existing) { mutableStateOf(existing?.registrationEnabled ?: true) }
+    var regStart by remember(existing) { mutableStateOf(existing?.registrationStart ?: "۱۴۰۵/۰۹/۱۰") }
+    var regEnd by remember(existing) { mutableStateOf(existing?.registrationEnd ?: "۱۴۰۵/۰۹/۲۵") }
+    var maxTeamsText by remember(existing) { mutableStateOf((existing?.maxTeams ?: 16L).toString()) }
+    var minPlayersText by remember(existing) { mutableStateOf((existing?.minPlayers ?: 5).toString()) }
+    var maxPlayersText by remember(existing) { mutableStateOf((existing?.maxPlayers ?: 23).toString()) }
+    var platformReq by remember(existing) { mutableStateOf(existing?.platformEnum ?: PlatformType.CROSSPLAY) }
+    var formatLabel by remember(existing) { mutableStateOf(existing?.formatLabel.orEmpty()) }
+    var entryInfo by remember(existing) { mutableStateOf(existing?.entryInfo.orEmpty()) }
+    var prizeInfo by remember(existing) { mutableStateOf(existing?.prizeInfo.orEmpty()) }
+    var rulesSummary by remember(existing) { mutableStateOf(existing?.rulesSummary.orEmpty()) }
+    var description by remember(existing) { mutableStateOf(existing?.description.orEmpty()) }
+    var featuredOnHome by remember(existing) { mutableStateOf(existing?.featuredOnHome ?: (existing == null)) }
+    var displayOrderText by remember(existing) { mutableStateOf((existing?.displayOrder ?: 0).toString()) }
+
+    var pickedCoverBytes by remember(existing) { mutableStateOf<ByteArray?>(null) }
+    var removeCoverImage by remember(existing) { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = CosmicNavy,
-        title = { Text("ایجاد فصل جدید سوپرلیگ") },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { if (it.length <= 80) name = it },
-                    label = { Text("نام فصل (مثلاً فصل اول سوپرلیگ اینفینیتی) *") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("season_name_input")
-                )
-                OutlinedTextField(
-                    value = code,
-                    onValueChange = { if (it.length <= 16) code = it.uppercase() },
-                    label = { Text("کد کوتاه فصل (مثلاً S1) *") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = regStart,
-                    onValueChange = { if (it.length <= 40) regStart = it },
-                    label = { Text("تاریخ شروع ثبت‌نام *") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = regEnd,
-                    onValueChange = { if (it.length <= 40) regEnd = it },
-                    label = { Text("تاریخ پایان ثبت‌نام *") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = maxTeamsText,
-                    onValueChange = { maxTeamsText = it.filter(Char::isDigit).take(3) },
-                    label = { Text("حداکثر تعداد تیم‌ها (۲ تا ۱۲۸) *") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = description,
-                    onValueChange = { if (it.length <= 500) description = it },
-                    label = { Text("توضیحات فصل (اختیاری)") },
-                    minLines = 2,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (error != null) ErrorBanner(error!!)
+    val pickedPreviewBitmap = remember(pickedCoverBytes) {
+        ImageUtils.decodeBytesToImageBitmap(pickedCoverBytes)
+    }
+
+    // Zero-permission Android Photo Picker (Google Play compliant)
+    val coverPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            val jpegBytes = ImageUtils.compressUriToJpegBytes(context, uri)
+            if (jpegBytes != null) {
+                pickedCoverBytes = jpegBytes
+                removeCoverImage = false
+                error = null
+            } else {
+                error = "خطا در پردازش تصویر انتخاب‌شده. لطفاً تصویر دیگری انتخاب کنید."
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val maxT = maxTeamsText.toIntOrNull()
-                    when {
-                        name.trim().length < 2 -> error = "نام فصل را وارد کنید."
-                        code.trim().isEmpty() -> error = "کد فصل الزامی است."
-                        regStart.trim().length < 2 || regEnd.trim().length < 2 -> error = "بازه ثبت‌نام را وارد کنید."
-                        maxT == null || maxT !in 2..128 -> error = "تعداد تیم معتبر بین ۲ تا ۱۲۸ وارد کنید."
-                        else -> onSubmit(name.trim(), code.trim(), regStart.trim(), regEnd.trim(), maxT, description.trim().takeIf { it.isNotEmpty() })
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.95f)
+                .fillMaxHeight(0.92f),
+            shape = RoundedCornerShape(22.dp),
+            color = CosmicNavy,
+            border = BorderStroke(1.dp, CosmicBorder)
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (existing == null) "ایجاد رویداد جدید" else "ویرایش رویداد",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = TextPrimary
+                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = "بستن")
                     }
-                },
-                enabled = !isBusy,
-                modifier = Modifier.testTag("confirm_create_season_button")
-            ) { Text("ایجاد فصل") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("انصراف") } }
-    )
+                }
+                HorizontalDivider(color = CosmicBorder)
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Cover Image Section (Supabase Storage)
+                    Text("تصویر کاور رویداد (آپلود در Supabase Storage)", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(165.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                    ) {
+                        when {
+                            pickedPreviewBitmap != null -> {
+                                Image(
+                                    bitmap = pickedPreviewBitmap,
+                                    contentDescription = "پیش‌نمایش کاور جدید",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            !removeCoverImage && !existing?.coverImageUrl.isNullOrBlank() -> {
+                                EventCoverImage(
+                                    coverImageUrl = existing?.coverImageUrl,
+                                    title = name.ifBlank { existing?.name.orEmpty() },
+                                    eventType = eventType,
+                                    eventCode = code,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            else -> {
+                                EventCoverImage(
+                                    coverImageUrl = null,
+                                    title = name,
+                                    eventType = eventType,
+                                    eventCode = code,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                coverPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("pick_event_cover_button")
+                        ) {
+                            Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            val hasAnyImage = pickedPreviewBitmap != null || (!removeCoverImage && !existing?.coverImageUrl.isNullOrBlank())
+                            Text(if (hasAnyImage) "تغییر تصویر کاور" else "انتخاب تصویر از گالری")
+                        }
+                        val canRemoveCover = pickedPreviewBitmap != null || (!removeCoverImage && !existing?.coverImageUrl.isNullOrBlank())
+                        if (canRemoveCover) {
+                            OutlinedButton(
+                                onClick = {
+                                    pickedCoverBytes = null
+                                    removeCoverImage = true
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, AlertCrimson.copy(alpha = 0.6f)),
+                                modifier = Modifier.testTag("remove_event_cover_button")
+                            ) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = AlertCrimson, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("حذف عکس", color = AlertCrimson)
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = CosmicBorder.copy(alpha = 0.5f))
+
+                    // Event Type Selector
+                    Text("نوع رقابت / رویداد", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(EventType.entries) { type ->
+                            FilterChip(
+                                selected = eventType == type,
+                                onClick = { eventType = type },
+                                label = { Text(type.labelFa) }
+                            )
+                        }
+                    }
+                    if (eventType == EventType.CUSTOM) {
+                        OutlinedTextField(
+                            value = customTypeLabel,
+                            onValueChange = { if (it.length <= 40) customTypeLabel = it },
+                            label = { Text("عنوان نوع رقابت سفارشی *") },
+                            placeholder = { Text("مثلاً لیگ شبانه یا انتخابی تیم ملی") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { if (it.length <= 90) name = it },
+                        label = { Text("عنوان رویداد *") },
+                        placeholder = { Text("مثلاً جام باشگاه‌های TMPROCLUBS") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("event_name_input")
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = code,
+                            onValueChange = { if (it.length <= 16) code = it.uppercase() },
+                            label = { Text("کد اختصاری *") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = displayOrderText,
+                            onValueChange = { displayOrderText = it.filter(Char::isDigit).take(3) },
+                            label = { Text("ترتیب نمایش") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    // Status Selector
+                    Text("وضعیت فعلی رویداد", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(SeasonStatus.entries) { st ->
+                            FilterChip(
+                                selected = status == st,
+                                onClick = { status = st },
+                                label = { Text(st.labelFa) }
+                            )
+                        }
+                    }
+
+                    // Registration & Featured switches
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = CosmicSurface,
+                        border = BorderStroke(1.dp, CosmicBorder)
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("امکان ثبت‌نام تیم‌ها فعال باشد", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                                Switch(checked = registrationEnabled, onCheckedChange = { registrationEnabled = it })
+                            }
+                            HorizontalDivider(color = CosmicBorder.copy(alpha = 0.4f))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("نمایش در بخش ویژه صفحه اصلی", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                                Switch(checked = featuredOnHome, onCheckedChange = { featuredOnHome = it })
+                            }
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = regStart,
+                            onValueChange = { if (it.length <= 40) regStart = it },
+                            label = { Text("شروع ثبت‌نام *") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = regEnd,
+                            onValueChange = { if (it.length <= 40) regEnd = it },
+                            label = { Text("پایان ثبت‌نام *") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = maxTeamsText,
+                            onValueChange = { maxTeamsText = it.filter(Char::isDigit).take(3) },
+                            label = { Text("سقف تیم (۲-۱۲۸)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = minPlayersText,
+                            onValueChange = { minPlayersText = it.filter(Char::isDigit).take(2) },
+                            label = { Text("حداقل بازیکن") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = maxPlayersText,
+                            onValueChange = { maxPlayersText = it.filter(Char::isDigit).take(2) },
+                            label = { Text("حداکثر بازیکن") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    // Platform Requirement
+                    Text("پلتفرم مجاز", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(PlatformType.entries) { p ->
+                            FilterChip(
+                                selected = platformReq == p,
+                                onClick = { platformReq = p },
+                                label = { Text(p.labelFa) }
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = formatLabel,
+                        onValueChange = { if (it.length <= 60) formatLabel = it },
+                        label = { Text("فرمت برگزاری (اختیاری)") },
+                        placeholder = { Text("مثلاً لیگ رفت و برگشت / حذفی دوحذفی / ۱۱ به ۱۱") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = entryInfo,
+                            onValueChange = { if (it.length <= 120) entryInfo = it },
+                            label = { Text("ورودی / شرایط (اختیاری)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = prizeInfo,
+                            onValueChange = { if (it.length <= 120) prizeInfo = it },
+                            label = { Text("جوایز (اختیاری)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = description,
+                        onValueChange = { if (it.length <= 600) description = it },
+                        label = { Text("توضیحات رویداد (اختیاری)") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = rulesSummary,
+                        onValueChange = { if (it.length <= 800) rulesSummary = it },
+                        label = { Text("خلاصه قوانین و مقررات (اختیاری)") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    if (error != null) ErrorBanner(error!!)
+                }
+
+                HorizontalDivider(color = CosmicBorder)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                    ) { Text("انصراف") }
+
+                    Button(
+                        onClick = {
+                            val maxT = maxTeamsText.toIntOrNull()
+                            val minP = minPlayersText.toIntOrNull() ?: 5
+                            val maxP = maxPlayersText.toIntOrNull() ?: 23
+                            val orderVal = displayOrderText.toIntOrNull() ?: 0
+                            when {
+                                name.trim().length < 2 -> error = "عنوان رویداد باید حداقل ۲ کاراکتر باشد."
+                                code.trim().isEmpty() -> error = "کد اختصاری رویداد الزامی است."
+                                eventType == EventType.CUSTOM && customTypeLabel.trim().length < 2 ->
+                                    error = "عنوان نوع رقابت سفارشی را وارد کنید."
+                                regStart.trim().length < 2 || regEnd.trim().length < 2 ->
+                                    error = "بازه زمانی ثبت‌نام را وارد کنید."
+                                maxT == null || maxT !in 2..128 ->
+                                    error = "سقف تیم‌ها باید بین ۲ تا ۱۲۸ باشد."
+                                minP < 1 || maxP < minP ->
+                                    error = "بازه حداقل و حداکثر بازیکن معتبر نیست."
+                                else -> onSubmit(
+                                    EventEditorResult(
+                                        name = name.trim(),
+                                        code = code.trim().uppercase(),
+                                        eventType = eventType,
+                                        customTypeLabel = if (eventType == EventType.CUSTOM) customTypeLabel.trim() else null,
+                                        status = status,
+                                        registrationEnabled = registrationEnabled,
+                                        registrationStart = regStart.trim(),
+                                        registrationEnd = regEnd.trim(),
+                                        maxTeams = maxT,
+                                        minPlayers = minP,
+                                        maxPlayers = maxP,
+                                        platformRequirement = platformReq,
+                                        formatLabel = formatLabel.trim().takeIf { it.isNotEmpty() },
+                                        entryInfo = entryInfo.trim().takeIf { it.isNotEmpty() },
+                                        prizeInfo = prizeInfo.trim().takeIf { it.isNotEmpty() },
+                                        rulesSummary = rulesSummary.trim().takeIf { it.isNotEmpty() },
+                                        description = description.trim().takeIf { it.isNotEmpty() },
+                                        featuredOnHome = featuredOnHome,
+                                        displayOrder = orderVal,
+                                        coverImageBytes = pickedCoverBytes,
+                                        removeCoverImage = removeCoverImage
+                                    )
+                                )
+                            }
+                        },
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .weight(1.4f)
+                            .height(48.dp)
+                            .testTag("confirm_save_event_button")
+                    ) {
+                        if (isBusy) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("در حال ذخیره...")
+                        } else {
+                            Text(if (existing == null) "ایجاد و انتشار رویداد" else "ذخیره تغییرات", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -133,13 +511,13 @@ fun CreateGroupDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = CosmicNavy,
-        title = { Text("ایجاد گروه / لیگ جدید") },
+        title = { Text("ایجاد گروه / دسته جدید") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { if (it.length <= 60) name = it },
-                    label = { Text("نام گروه (مثلاً لیگ ۱ یا گروه A) *") },
+                    label = { Text("نام گروه (مثلاً دسته اول یا گروه A) *") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("group_name_input")
                 )
@@ -235,7 +613,7 @@ fun AssignGroupDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (groups.isEmpty()) {
-                    Text("هنوز گروهی برای این فصل ایجاد نشده است.", color = TextSecondary)
+                    Text("هنوز گروهی برای این رویداد ایجاد نشده است.", color = TextSecondary)
                 } else {
                     groups.forEach { grp ->
                         OutlinedButton(
@@ -715,7 +1093,7 @@ fun SupabaseDatabaseSetupDialog(
                     contentDescription = null,
                     tint = if (allReady) PitchEmerald else WarningAmber
                 )
-                Text("وضعیت جداول دیتابیس Supabase")
+                Text("وضعیت دیتابیس و Storage در Supabase")
             }
         },
         text = {
@@ -731,9 +1109,9 @@ fun SupabaseDatabaseSetupDialog(
                 ) {
                     Text(
                         text = when {
-                            isChecking && tableHealth.isEmpty() -> "در حال بررسی تمام جداول در Supabase..."
-                            allReady -> "همه ${tableHealth.size.toFa()} جدول سوپرلیگ (فصل‌ها، تیم‌ها، بازیکنان، گروه‌ها، مسابقات و اعلان‌ها) در Supabase فعال و آماده هستند."
-                            else -> "تعداد ${readyCount.toFa()} از ${tableHealth.size.toFa()} جدول آماده است. برای ساخت خودکار تمام جداول، کد کامل SQL را کپی کرده و در SQL Editor پنل Supabase اجرا (Run) کنید."
+                            isChecking && tableHealth.isEmpty() -> "در حال بررسی جداول و باکت Storage در Supabase..."
+                            allReady -> "همه ${tableHealth.size.toFa()} بخش (۱۱ جدول پلتفرم TMPROCLUBS + فضای تصاویر event-covers) فعال و آماده هستند."
+                            else -> "تعداد ${readyCount.toFa()} از ${tableHealth.size.toFa()} بخش آماده است. برای به‌روزرسانی ساختار جداول و ساخت باکت event-covers، اسکریپت کامل SQL را کپی کرده و در SQL Editor سوپابیس اجرا (Run) کنید."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = TextPrimary,
@@ -759,7 +1137,7 @@ fun SupabaseDatabaseSetupDialog(
                 ) {
                     Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(if (copiedSql) "اسکریپت کامل SQL کپی شد!" else "کپی اسکریپت کامل SQL (همه ۱۰ جدول)")
+                    Text(if (copiedSql) "اسکریپت کامل SQL کپی شد!" else "کپی اسکریپت کامل SQL (۱۱ جدول + Storage)")
                 }
 
                 OutlinedButton(
@@ -787,7 +1165,7 @@ fun SupabaseDatabaseSetupDialog(
 
                 if (tableHealth.isNotEmpty()) {
                     HorizontalDivider(color = CosmicBorder)
-                    Text("وضعیت تک‌تک جداول:", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+                    Text("وضعیت تک‌تک بخش‌ها:", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
                     tableHealth.forEach { item ->
                         val isOk = item.state == SupabaseClientManager.TableHealthState.READY
                         Row(
@@ -822,13 +1200,13 @@ fun SupabaseDatabaseSetupDialog(
             Button(
                 onClick = onRefreshCheck,
                 enabled = !isChecking,
-                colors = ButtonDefaults.buttonColors(containerColor = PitchEmerald, contentColor = androidx.compose.ui.graphics.Color.Black)
+                colors = ButtonDefaults.buttonColors(containerColor = PitchEmerald, contentColor = Color.Black)
             ) {
                 if (isChecking) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(6.dp))
                 }
-                Text("بررسی مجدد جداول", fontWeight = FontWeight.Bold)
+                Text("بررسی مجدد", fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {

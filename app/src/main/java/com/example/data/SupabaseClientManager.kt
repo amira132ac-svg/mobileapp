@@ -4,10 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.example.BuildConfig
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -15,7 +12,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -27,6 +23,7 @@ import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 private val Context.supabaseDataStore by preferencesDataStore(name = "tmproclubs_supabase_session")
@@ -49,18 +46,15 @@ object SupabaseClientManager {
     private val KEY_DISPLAY_NAME = stringPreferencesKey("display_name")
     private val KEY_ACCESS_TOKEN = stringPreferencesKey("access_token")
     private val KEY_REFRESH_TOKEN = stringPreferencesKey("refresh_token")
-    private val KEY_CUSTOM_URL = stringPreferencesKey("custom_supabase_url")
-    private val KEY_CUSTOM_ANON_KEY = stringPreferencesKey("custom_supabase_anon_key")
-
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
-        .writeTimeout(25, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
         .build()
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+    private val jpegMediaType = "image/jpeg".toMediaType()
 
     private val _currentUser = MutableStateFlow<SupabaseSessionUser?>(null)
     val currentUser: StateFlow<SupabaseSessionUser?> = _currentUser.asStateFlow()
@@ -70,12 +64,6 @@ object SupabaseClientManager {
 
     private val _refreshTrigger = MutableSharedFlow<Unit>(extraBufferCapacity = 16)
     val refreshTrigger: SharedFlow<Unit> = _refreshTrigger.asSharedFlow()
-
-    @Volatile
-    private var runtimeOverrideUrl: String = ""
-
-    @Volatile
-    private var runtimeOverrideAnonKey: String = ""
 
     @Volatile
     private var appContext: Context? = null
@@ -98,129 +86,41 @@ object SupabaseClientManager {
         _refreshTrigger.tryEmit(Unit)
     }
 
-    private fun sanitizeSupabaseUrl(raw: String): String {
-        var clean = raw.trim().replace(" ", "").trimEnd('/')
-        if (clean.isBlank() || clean.contains("YOUR_PROJECT_ID")) return ""
-        if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
-            clean = "https://$clean"
-        }
-        // Strip accidental subpaths like /rest/v1 or /auth/v1 if user pasted a full endpoint URL
-        val subpathMarkers = listOf("/rest/v1", "/auth/v1", "/storage/v1", "/project/")
-        for (marker in subpathMarkers) {
-            val idx = clean.indexOf(marker)
-            if (idx > 8) {
-                clean = clean.substring(0, idx)
-            }
-        }
-        return clean.trimEnd('/')
-    }
+    fun getConfiguredUrl(): String = SupabaseConfig.projectUrl()
 
-    private fun sanitizeAnonKey(raw: String): String {
-        val clean = raw.trim().removePrefix("Bearer ").removePrefix("bearer ").trim()
-        if (clean.isBlank() || clean == "YOUR_SUPABASE_ANON_KEY") return ""
-        return clean
-    }
+    fun getConfiguredAnonKey(): String = SupabaseConfig.anonKey()
 
-    fun getConfiguredUrl(): String {
-        val fromOverride = sanitizeSupabaseUrl(runtimeOverrideUrl)
-        if (fromOverride.isNotBlank()) return fromOverride
-        val fromBuild = sanitizeSupabaseUrl(BuildConfig.SUPABASE_URL)
-        if (fromBuild.isNotBlank()) return fromBuild
-        return ""
-    }
+    fun isConfigured(): Boolean = SupabaseConfig.isConfigured()
 
-    fun getConfiguredAnonKey(): String {
-        val fromOverride = sanitizeAnonKey(runtimeOverrideAnonKey)
-        if (fromOverride.isNotBlank()) return fromOverride
-        val fromBuild = sanitizeAnonKey(BuildConfig.SUPABASE_ANON_KEY)
-        if (fromBuild.isNotBlank()) return fromBuild
-        return ""
-    }
-
-    fun isConfigured(): Boolean {
-        return getConfiguredUrl().isNotBlank() && getConfiguredAnonKey().isNotBlank()
-    }
-
-    suspend fun testConnection(testUrl: String, testKey: String): Result<String> = withContext(Dispatchers.IO) {
-        try {
-            val cleanUrl = sanitizeSupabaseUrl(testUrl)
-            val cleanKey = sanitizeAnonKey(testKey)
-            if (cleanUrl.isBlank() || !cleanUrl.contains(".")) {
-                return@withContext Result.failure(SupabaseApiException(400, "آدرس پروژه معتبر نیست. باید به فرمت https://xxxx.supabase.co باشد."))
-            }
-            if (cleanKey.length < 15) {
-                return@withContext Result.failure(SupabaseApiException(400, "کلید Anon Key کوتاه یا نامعتبر است."))
-            }
-            val authReq = Request.Builder()
-                .url("$cleanUrl/auth/v1/settings")
-                .addHeader("apikey", cleanKey)
-                .addHeader("Authorization", "Bearer $cleanKey")
-                .get()
-                .build()
-            httpClient.newCall(authReq).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    return@withContext Result.failure(
-                        SupabaseApiException(resp.code, extractErrorMsg(body, resp.message), body)
-                    )
-                }
-            }
-
-            // Verify database schema (tables) exists on Supabase
-            val dbReq = Request.Builder()
-                .url("$cleanUrl/rest/v1/seasons?select=id&limit=1")
-                .addHeader("apikey", cleanKey)
-                .addHeader("Authorization", "Bearer $cleanKey")
-                .get()
-                .build()
-            val schemaReadyMsg = httpClient.newCall(dbReq).execute().use { dbResp ->
-                val dbBody = dbResp.body?.string().orEmpty()
-                val lower = dbBody.lowercase()
-                when {
-                    dbResp.isSuccessful -> "اتصال به سرور و جداول دیتابیس Supabase با موفقیت تأیید شد!"
-                    "42p01" in lower || "pgrst205" in lower || "does not exist" in lower || "could not find the table" in lower ->
-                        "اتصال به سرور برقرار شد، اما جداول دیتابیس هنوز ساخته نشده‌اند. دکمه «کپی کد کامل SQL» را بزنید و در بخش SQL Editor پنل Supabase اجرا کنید."
-                    else -> "اتصال به سرور احراز هویت Supabase با موفقیت برقرار شد!"
-                }
-            }
-            Result.success(schemaReadyMsg)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    fun getSupabaseSqlEditorUrl(): String {
-        val url = getConfiguredUrl()
-        val host = url.removePrefix("https://").removePrefix("http://").substringBefore("/")
-        val projectRef = host.substringBefore(".")
-        return if (projectRef.isNotBlank() && host.endsWith("supabase.co")) {
-            "https://supabase.com/dashboard/project/$projectRef/sql/new"
-        } else {
-            "https://supabase.com/dashboard"
-        }
-    }
+    fun getSupabaseSqlEditorUrl(): String = SupabaseConfig.sqlEditorUrl()
 
     suspend fun checkAllTablesHealth(): List<TableHealthItem> = withContext(Dispatchers.IO) {
         val tables = listOf(
-            "seasons" to "فصل‌ها (seasons)",
-            "groups" to "گروه‌ها (groups)",
-            "teams" to "تیم‌ها (teams)",
+            "seasons" to "رویدادها و رقابت‌ها (seasons)",
+            "groups" to "گروه‌ها و دسته‌ها (groups)",
+            "teams" to "تیم‌ها و باشگاه‌ها (teams)",
             "players" to "بازیکنان (players)",
             "matches" to "مسابقات (matches)",
             "announcements" to "اخبار و اطلاعیه‌ها (announcements)",
             "notifications" to "اعلان‌ها (notifications)",
             "users" to "پروفایل کاربران (users)",
             "admins" to "فهرست ادمین‌ها (admins)",
-            "result_audit_logs" to "گزارش تغییرات نتایج (result_audit_logs)"
+            "result_audit_logs" to "گزارش نتایج رسمی (result_audit_logs)",
+            "platform_settings" to "تنظیمات صفحه اصلی (platform_settings)"
         )
         if (!isConfigured()) {
             return@withContext tables.map { (tbl, label) ->
-                TableHealthItem(tbl, label, TableHealthState.ERROR, "تنظیمات Supabase ثبت نشده است.")
-            }
+                TableHealthItem(tbl, label, TableHealthState.ERROR, "پیکربندی Supabase تنظیم نشده است.")
+            } + TableHealthItem(
+                "storage:${SupabaseConfig.EVENT_COVERS_BUCKET}",
+                "فضای تصاویر رویدادها (event-covers)",
+                TableHealthState.ERROR,
+                "پیکربندی Supabase تنظیم نشده است."
+            )
         }
         val (baseUrl, anonKey) = requireConfig()
         val token = _currentUser.value?.accessToken?.takeIf { it.isNotBlank() } ?: anonKey
-        tables.map { (tbl, label) ->
+        val tableResults = tables.map { (tbl, label) ->
             try {
                 val req = Request.Builder()
                     .url("$baseUrl/rest/v1/$tbl?select=*&limit=1")
@@ -250,13 +150,64 @@ object SupabaseClientManager {
                 TableHealthItem(tbl, label, TableHealthState.ERROR, e.message ?: "خطای شبکه")
             }
         }
+
+        // Also check Supabase Storage bucket (event-covers)
+        val storageItem = try {
+            val listPayload = JSONObject().apply {
+                put("prefix", "")
+                put("limit", 1)
+            }.toString()
+            val req = Request.Builder()
+                .url("$baseUrl/storage/v1/object/list/${SupabaseConfig.EVENT_COVERS_BUCKET}")
+                .addHeader("apikey", anonKey)
+                .addHeader("Authorization", "Bearer $token")
+                .addHeader("Content-Type", "application/json")
+                .post(listPayload.toRequestBody(jsonMediaType))
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                val lower = body.lowercase()
+                when {
+                    resp.isSuccessful -> TableHealthItem(
+                        "storage:${SupabaseConfig.EVENT_COVERS_BUCKET}",
+                        "فضای تصاویر رویدادها (event-covers)",
+                        TableHealthState.READY
+                    )
+                    resp.code == 404 || "bucket not found" in lower || "not found" in lower -> TableHealthItem(
+                        "storage:${SupabaseConfig.EVENT_COVERS_BUCKET}",
+                        "فضای تصاویر رویدادها (event-covers)",
+                        TableHealthState.MISSING_TABLE,
+                        "باکت event-covers ساخته نشده"
+                    )
+                    resp.code == 401 || resp.code == 403 -> TableHealthItem(
+                        "storage:${SupabaseConfig.EVENT_COVERS_BUCKET}",
+                        "فضای تصاویر رویدادها (event-covers)",
+                        TableHealthState.PERMISSION_DENIED,
+                        "خطای دسترسی Storage"
+                    )
+                    else -> TableHealthItem(
+                        "storage:${SupabaseConfig.EVENT_COVERS_BUCKET}",
+                        "فضای تصاویر رویدادها (event-covers)",
+                        TableHealthState.ERROR,
+                        extractErrorMsg(body, resp.message)
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            TableHealthItem(
+                "storage:${SupabaseConfig.EVENT_COVERS_BUCKET}",
+                "فضای تصاویر رویدادها (event-covers)",
+                TableHealthState.ERROR,
+                e.message ?: "خطای شبکه"
+            )
+        }
+
+        tableResults + storageItem
     }
 
     suspend fun initialize(context: Context) {
         appContext = context.applicationContext
         val prefs = context.applicationContext.supabaseDataStore.data.first()
-        runtimeOverrideUrl = prefs[KEY_CUSTOM_URL].orEmpty()
-        runtimeOverrideAnonKey = prefs[KEY_CUSTOM_ANON_KEY].orEmpty()
 
         val uid = prefs[KEY_UID].orEmpty()
         val token = prefs[KEY_ACCESS_TOKEN].orEmpty()
@@ -270,7 +221,7 @@ object SupabaseClientManager {
                 accessToken = token,
                 refreshToken = prefs[KEY_REFRESH_TOKEN].orEmpty()
             )
-            // Silently refresh token on startup if refresh token exists
+            // Silently refresh token on startup so user stays logged in across sessions
             if (isConfigured() && prefs[KEY_REFRESH_TOKEN].orEmpty().isNotBlank()) {
                 try {
                     refreshAccessTokenIfNeeded()
@@ -279,18 +230,6 @@ object SupabaseClientManager {
             }
         }
         _isInitialized.value = true
-    }
-
-    suspend fun saveCustomCredentials(context: Context, url: String, anonKey: String) {
-        val cleanUrl = sanitizeSupabaseUrl(url)
-        val cleanKey = sanitizeAnonKey(anonKey)
-        runtimeOverrideUrl = cleanUrl
-        runtimeOverrideAnonKey = cleanKey
-        context.applicationContext.supabaseDataStore.edit { prefs ->
-            prefs[KEY_CUSTOM_URL] = cleanUrl
-            prefs[KEY_CUSTOM_ANON_KEY] = cleanKey
-        }
-        notifyDataChanged()
     }
 
     suspend fun persistSession(context: Context, session: SupabaseSessionUser) {
@@ -329,7 +268,6 @@ object SupabaseClientManager {
         return url to key
     }
 
-    // Normalize Iranian mobile number (e.g. 09123456789 -> +989123456789)
     fun normalizeIranPhone(raw: String): String {
         val englishDigits = raw.trim().map { ch ->
             when (ch) {
@@ -348,7 +286,6 @@ object SupabaseClientManager {
         }
     }
 
-    // Deterministic synthetic email for username or Iranian phone so Supabase Auth works without Google
     fun identifierToAuthEmail(identifier: String): String {
         val clean = identifier.trim().lowercase()
         if (clean.contains("@")) return clean
@@ -404,7 +341,6 @@ object SupabaseClientManager {
         val respJson = executeJsonRequest(req)
         val accessToken = respJson.optString("access_token", "")
         if (accessToken.isBlank()) {
-            // Confirm Email is turned on in Supabase; a confirmation link was sent to cleanEmail
             return@withContext SignUpOutcome.ConfirmationLinkSent(cleanEmail)
         }
         val session = parseAuthSession(respJson, fallbackUsername = cleanUser, fallbackDisplay = displayName)
@@ -437,10 +373,6 @@ object SupabaseClientManager {
         session
     }
 
-    /**
-     * Checks the actual email confirmation status directly against Supabase (/auth/v1/token?grant_type=password).
-     * Never reports Confirmed unless Supabase verifies that the user's email_confirmed_at is set and issues a valid token.
-     */
     suspend fun checkEmailConfirmationStatus(
         email: String,
         password: String,
@@ -487,9 +419,6 @@ object SupabaseClientManager {
         }
     }
 
-    /**
-     * Resends the signup confirmation email link via Supabase (/auth/v1/resend with type="signup").
-     */
     suspend fun resendConfirmationLink(email: String) = withContext(Dispatchers.IO) {
         val (baseUrl, anonKey) = requireConfig()
         val cleanEmail = email.trim().lowercase()
@@ -572,6 +501,95 @@ object SupabaseClientManager {
         }
     }
 
+    // --- SUPABASE STORAGE API (/storage/v1) ---
+
+    /**
+     * Uploads JPEG cover bytes to Supabase Storage `event-covers` bucket.
+     * Returns Pair(publicUrl, objectPath).
+     */
+    suspend fun uploadEventCoverImage(
+        imageBytes: ByteArray,
+        eventKeyHint: String
+    ): Pair<String, String> = withContext(Dispatchers.IO) {
+        val (baseUrl, anonKey) = requireConfig()
+        val safeHint = eventKeyHint.trim().lowercase()
+            .replace(Regex("[^a-z0-9_-]"), "_")
+            .take(24)
+            .ifBlank { "event" }
+        val objectPath = "events/${safeHint}_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}.jpg"
+        val uploadUrl = "$baseUrl/storage/v1/object/${SupabaseConfig.EVENT_COVERS_BUCKET}/$objectPath"
+
+        fun executeUpload(token: String) {
+            val req = Request.Builder()
+                .url(uploadUrl)
+                .addHeader("apikey", anonKey)
+                .addHeader("Authorization", "Bearer $token")
+                .addHeader("Content-Type", "image/jpeg")
+                .addHeader("x-upsert", "true")
+                .post(imageBytes.toRequestBody(jpegMediaType))
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    throw SupabaseApiException(resp.code, extractErrorMsg(raw, resp.message), raw)
+                }
+            }
+        }
+
+        val initialToken = _currentUser.value?.accessToken?.takeIf { it.isNotBlank() } ?: anonKey
+        try {
+            executeUpload(initialToken)
+        } catch (e: SupabaseApiException) {
+            val lower = (e.message + " " + e.rawBody).lowercase()
+            if (e.statusCode == 401 && ("jwt expired" in lower || "expired" in lower) && refreshAccessTokenIfNeeded()) {
+                val freshToken = _currentUser.value?.accessToken?.takeIf { it.isNotBlank() } ?: anonKey
+                executeUpload(freshToken)
+            } else {
+                throw e
+            }
+        }
+
+        val publicUrl = SupabaseConfig.publicStorageObjectUrl(SupabaseConfig.EVENT_COVERS_BUCKET, objectPath)
+        publicUrl to objectPath
+    }
+
+    suspend fun deleteEventCoverImage(objectPath: String?) = withContext(Dispatchers.IO) {
+        val cleanPath = objectPath?.trim()?.trimStart('/').orEmpty()
+        if (cleanPath.isBlank() || !isConfigured()) return@withContext
+        val (baseUrl, anonKey) = requireConfig()
+        val deleteUrl = "$baseUrl/storage/v1/object/${SupabaseConfig.EVENT_COVERS_BUCKET}/$cleanPath"
+
+        fun runDelete(token: String) {
+            val req = Request.Builder()
+                .url(deleteUrl)
+                .addHeader("apikey", anonKey)
+                .addHeader("Authorization", "Bearer $token")
+                .delete()
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful && resp.code != 404) {
+                    val raw = resp.body?.string().orEmpty()
+                    throw SupabaseApiException(resp.code, extractErrorMsg(raw, resp.message), raw)
+                }
+            }
+        }
+
+        val initialToken = _currentUser.value?.accessToken?.takeIf { it.isNotBlank() } ?: anonKey
+        try {
+            runDelete(initialToken)
+        } catch (e: SupabaseApiException) {
+            val lower = (e.message + " " + e.rawBody).lowercase()
+            if (e.statusCode == 401 && ("jwt expired" in lower || "expired" in lower) && refreshAccessTokenIfNeeded()) {
+                val freshToken = _currentUser.value?.accessToken?.takeIf { it.isNotBlank() } ?: anonKey
+                runDelete(freshToken)
+            }
+        } catch (_: Exception) {
+            // Non-fatal cleanup
+        }
+    }
+
+    // --- POSTGREST TABLE REST API (/rest/v1) ---
+
     private suspend fun executeAuthorizedArrayCall(buildRequest: (token: String) -> Request): JSONArray {
         val anonKey = getConfiguredAnonKey()
         val initialToken = _currentUser.value?.accessToken?.takeIf { it.isNotBlank() } ?: anonKey
@@ -586,8 +604,6 @@ object SupabaseClientManager {
             throw e
         }
     }
-
-    // --- POSTGREST TABLE REST API (/rest/v1) ---
 
     suspend fun selectRows(
         table: String,

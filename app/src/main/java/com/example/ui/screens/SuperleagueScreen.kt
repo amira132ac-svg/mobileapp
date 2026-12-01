@@ -13,6 +13,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -24,10 +25,10 @@ import com.example.ui.components.*
 import com.example.ui.theme.*
 
 enum class SuperleagueTab(val labelFa: String) {
-    STANDINGS("جدول"),
+    STANDINGS("جدول رده‌بندی"),
     MATCHES("مسابقات"),
     GROUPS("گروه‌ها"),
-    HISTORY("آرشیو فصل‌ها")
+    HISTORY("آرشیو رویدادها")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -42,7 +43,8 @@ fun SuperleagueScreen(
     initialTab: SuperleagueTab = SuperleagueTab.STANDINGS,
     onSelectSeason: (String) -> Unit,
     onSelectGroup: (String?) -> Unit,
-    onTeamClick: (Team) -> Unit
+    onTeamClick: (Team) -> Unit,
+    onOpenRegisterTeam: (Season) -> Unit = {}
 ) {
     var currentTab by remember(initialTab) { mutableStateOf(initialTab) }
     var matchFilter by remember { mutableStateOf<MatchStatus?>(null) }
@@ -80,7 +82,7 @@ fun SuperleagueScreen(
             .fillMaxSize()
             .background(CosmicVoid)
     ) {
-        // Season Selector Strip
+        // Event Selector Strip
         if (seasons.isNotEmpty()) {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
@@ -98,9 +100,9 @@ fun SuperleagueScreen(
                             ) {
                                 Text(season.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
-                                    text = "• ${season.statusEnum.labelFa}",
+                                    text = "• ${season.displayTypeLabel}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (selected) Color.White else seasonStatusColor(season.statusEnum)
+                                    color = if (selected) Color.White else eventTypeColor(season.eventTypeEnum)
                                 )
                             }
                         },
@@ -117,7 +119,7 @@ fun SuperleagueScreen(
             }
         }
 
-        // Sub-Tabs: جدول / مسابقات / گروه‌ها / آرشیو
+        // Sub-Tabs: جدول / مسابقات / گروه‌ها / آرشیو رویدادها
         PrimaryScrollableTabRow(
             selectedTabIndex = currentTab.ordinal,
             containerColor = CosmicNavy,
@@ -136,7 +138,7 @@ fun SuperleagueScreen(
                             color = if (currentTab == tab) InfinityCyan else TextSecondary
                         )
                     },
-                    modifier = Modifier.testTag("superleague_tab_${tab.name.lowercase()}")
+                    modifier = Modifier.testTag("events_tab_${tab.name.lowercase()}")
                 )
             }
         }
@@ -176,11 +178,22 @@ fun SuperleagueScreen(
                 item {
                     EmptyStatePanel(
                         icon = Icons.Rounded.EmojiEvents,
-                        title = "فصلی در سوپرلیگ ثبت نشده است",
-                        message = "پس از ایجاد اولین فصل توسط مدیر مسابقات، جدول رده‌بندی، گروه‌ها و برنامه بازی‌ها در این بخش فعال می‌شوند."
+                        title = "هنوز رویدادی در پلتفرم ثبت نشده است",
+                        message = "پس از ایجاد اولین رویداد یا رقابت توسط مدیر TMPROCLUBS، جدول رده‌بندی، گروه‌ها و برنامه بازی‌ها در این بخش فعال می‌شوند."
                     )
                 }
             } else {
+                // Selected Event Hero Header Card
+                if (activeSeason != null && currentTab != SuperleagueTab.HISTORY) {
+                    item {
+                        EventOverviewHeaderCard(
+                            event = activeSeason,
+                            approvedCount = approvedTeams.count { it.seasonId == activeSeason.id },
+                            onRegisterTeam = { onOpenRegisterTeam(activeSeason) }
+                        )
+                    }
+                }
+
                 when (currentTab) {
                     SuperleagueTab.STANDINGS -> {
                         if (standings.isEmpty()) {
@@ -227,7 +240,7 @@ fun SuperleagueScreen(
                                 EmptyStatePanel(
                                     icon = Icons.Rounded.CalendarMonth,
                                     title = "مسابقه‌ای یافت نشد",
-                                    message = "برنامه بازی‌های این فصل یا گروه هنوز منتشر نشده است."
+                                    message = "برنامه بازی‌های این رویداد یا گروه هنوز منتشر نشده است."
                                 )
                             }
                         } else {
@@ -242,8 +255,8 @@ fun SuperleagueScreen(
                             item {
                                 EmptyStatePanel(
                                     icon = Icons.Rounded.GridView,
-                                    title = "گروهی برای این فصل تعریف نشده است",
-                                    message = "مدیر مسابقات می‌تواند گروه‌ها و لیگ‌های این فصل را از پنل مدیریت ایجاد کند."
+                                    title = "گروهی برای این رویداد تعریف نشده است",
+                                    message = "مدیر مسابقات می‌تواند گروه‌ها و دسته‌های این رویداد را از پنل مدیریت ایجاد کند."
                                 )
                             }
                         } else {
@@ -251,7 +264,7 @@ fun SuperleagueScreen(
                                 val grpTeams = approvedTeams.filter {
                                     it.seasonId == activeSeason?.id && it.groupId == grp.id
                                 }
-                                CosmicCard(accentBorder = InfinityViolet.copy(alpha = 0.55f)) {
+                                CosmicCard(accentBorder = CosmicBorder) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -317,17 +330,24 @@ fun SuperleagueScreen(
                                     onSelectSeason(summary.season.id)
                                     currentTab = SuperleagueTab.STANDINGS
                                 },
-                                accentBorder = seasonStatusColor(summary.season.statusEnum).copy(alpha = 0.5f)
+                                accentBorder = CosmicBorder
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
+                                    EventCoverImage(
+                                        coverImageUrl = summary.season.coverImageUrl,
+                                        title = summary.season.name,
+                                        eventType = summary.season.eventTypeEnum,
+                                        eventCode = summary.season.code,
+                                        modifier = Modifier.size(60.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Text(summary.season.name, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                                         Text(
-                                            text = "کد فصل: ${summary.season.code}",
+                                            text = "${summary.season.displayTypeLabel} • کد: ${summary.season.code}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = TextMuted
                                         )
@@ -371,6 +391,134 @@ fun SuperleagueScreen(
 }
 
 @Composable
+private fun EventOverviewHeaderCard(
+    event: Season,
+    approvedCount: Int,
+    onRegisterTeam: () -> Unit
+) {
+    var expandedDetails by remember(event.id) { mutableStateOf(false) }
+    val hasExtraInfo = !event.description.isNullOrBlank() ||
+        !event.entryInfo.isNullOrBlank() ||
+        !event.prizeInfo.isNullOrBlank() ||
+        !event.rulesSummary.isNullOrBlank()
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = CosmicSurface,
+        border = BorderStroke(1.dp, CosmicBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(150.dp)
+            ) {
+                EventCoverImage(
+                    coverImageUrl = event.coverImageUrl,
+                    title = event.name,
+                    eventType = event.eventTypeEnum,
+                    eventCode = event.code,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Black.copy(alpha = 0.25f), CosmicSurface)
+                            )
+                        )
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp)
+                        .align(Alignment.TopCenter),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    StatusBadge(
+                        text = event.displayTypeLabel,
+                        color = eventTypeColor(event.eventTypeEnum),
+                        icon = eventTypeIcon(event.eventTypeEnum)
+                    )
+                    StatusBadge(
+                        text = event.statusEnum.labelFa,
+                        color = seasonStatusColor(event.statusEnum)
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = event.name,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = TextPrimary
+                )
+                Text(
+                    text = "${approvedCount.toFa()} / ${event.maxTeams.toFa()} تیم • پلتفرم: ${event.platformEnum.labelFa} • ترکیب ${event.minPlayers.toFa()} تا ${event.maxPlayers.toFa()} بازیکن",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                Text(
+                    text = "بازه ثبت‌نام: ${event.registrationStart.toPersianDigits()} تا ${event.registrationEnd.toPersianDigits()}" +
+                        (event.formatLabel?.let { " • فرمت: $it" } ?: ""),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = InfinityCyan
+                )
+
+                if (expandedDetails) {
+                    HorizontalDivider(color = CosmicBorder.copy(alpha = 0.6f))
+                    event.description?.takeIf { it.isNotBlank() }?.let {
+                        Text(it, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                    }
+                    event.entryInfo?.takeIf { it.isNotBlank() }?.let {
+                        Text("ورودی / شرایط شرکت: $it", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    }
+                    event.prizeInfo?.takeIf { it.isNotBlank() }?.let {
+                        Text("جوایز: $it", style = MaterialTheme.typography.bodySmall, color = ChampionGold)
+                    }
+                    event.rulesSummary?.takeIf { it.isNotBlank() }?.let {
+                        Text("قوانین: $it", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (event.isRegistrationAvailable) {
+                        Button(
+                            onClick = onRegisterTeam,
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = PitchEmerald, contentColor = Color.Black),
+                            modifier = Modifier.weight(1f).heightIn(min = 44.dp)
+                        ) {
+                            Icon(Icons.Rounded.AddBusiness, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("ثبت‌نام تیم در این رویداد", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    if (hasExtraInfo) {
+                        OutlinedButton(
+                            onClick = { expandedDetails = !expandedDetails },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.heightIn(min = 44.dp)
+                        ) {
+                            Text(if (expandedDetails) "بستن جزئیات" else "اطلاعات و قوانین رویداد")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun StandingsTableCard(
     rows: List<StandingRow>,
     onRowClick: (StandingRow) -> Unit
@@ -382,7 +530,6 @@ private fun StandingsTableCard(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
-            // Header Row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

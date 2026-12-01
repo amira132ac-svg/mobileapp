@@ -8,8 +8,23 @@ sealed interface UiState<out T> {
     data class Error(val message: String) : UiState<Nothing>
 }
 
+enum class EventType(val labelFa: String) {
+    LEAGUE("لیگ"),
+    CUP("جام حذفی"),
+    TOURNAMENT("تورنمنت"),
+    NATIONS_LEAGUE("لیگ ملت‌ها"),
+    REGISTRATION("رویداد ثبت‌نام"),
+    CUSTOM("رقابت سفارشی");
+
+    companion object {
+        fun fromRaw(raw: String?): EventType =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: LEAGUE
+    }
+}
+
 enum class SeasonStatus(val labelFa: String) {
     REGISTRATION_OPEN("ثبت‌نام باز"),
+    UPCOMING("پیش‌رو"),
     ACTIVE("در حال برگزاری"),
     COMPLETED("پایان یافته"),
     ARCHIVED("آرشیو شده");
@@ -81,7 +96,7 @@ enum class MatchStatus(val labelFa: String) {
 
 enum class AnnouncementCategory(val labelFa: String) {
     GENERAL("عمومی"),
-    TOURNAMENT("سوپرلیگ"),
+    TOURNAMENT("رویدادها"),
     SCHEDULE("برنامه بازی‌ها"),
     RULES("قوانین و مقررات"),
     URGENT("فوری");
@@ -131,6 +146,10 @@ data class AdminRecord(
     val createdAt: Long? = null
 )
 
+/**
+ * Represents any platform event/competition (League, Cup, Tournament, Nations League,
+ * Registration Event, or Custom Competition) stored in public.seasons for full compatibility.
+ */
 @Keep
 data class Season(
     val id: String = "",
@@ -144,10 +163,48 @@ data class Season(
     val visibility: String = "PUBLIC",
     val createdBy: String = "",
     val createdAt: Long? = null,
-    val updatedAt: Long? = null
+    val updatedAt: Long? = null,
+    // Flexible platform event fields
+    val eventType: String = EventType.LEAGUE.name,
+    val customTypeLabel: String? = null,
+    val coverImageUrl: String? = null,
+    val coverImagePath: String? = null,
+    val featuredOnHome: Boolean = false,
+    val displayOrder: Int = 0,
+    val registrationEnabled: Boolean = true,
+    val formatLabel: String? = null,
+    val platformRequirement: String = PlatformType.CROSSPLAY.name,
+    val minPlayers: Int = 5,
+    val maxPlayers: Int = 23,
+    val entryInfo: String? = null,
+    val prizeInfo: String? = null,
+    val rulesSummary: String? = null
 ) {
     val statusEnum: SeasonStatus get() = SeasonStatus.fromRaw(status)
+    val eventTypeEnum: EventType get() = EventType.fromRaw(eventType)
+    val platformEnum: PlatformType get() = PlatformType.fromRaw(platformRequirement)
+    val displayTypeLabel: String
+        get() = if (eventTypeEnum == EventType.CUSTOM && !customTypeLabel.isNullOrBlank()) {
+            customTypeLabel
+        } else {
+            eventTypeEnum.labelFa
+        }
+    val isRegistrationAvailable: Boolean
+        get() = registrationEnabled && statusEnum == SeasonStatus.REGISTRATION_OPEN
 }
+
+@Keep
+data class PlatformHomeConfig(
+    val id: String = "homepage",
+    val heroTitle: String = "پلتفرم رسمی TMPROCLUBS",
+    val heroSubtitle: String = "مرکز رسمی مدیریت لیگ‌ها، جام‌ها، تورنمنت‌ها و رقابت‌های باشگاهی پروکلابز",
+    val bannerNotice: String? = null,
+    val showStatsStrip: Boolean = true,
+    val showUpcomingMatches: Boolean = true,
+    val showNewsSection: Boolean = true,
+    val featuredEventId: String? = null,
+    val updatedAt: Long? = null
+)
 
 @Keep
 data class LeagueGroup(
@@ -171,7 +228,7 @@ data class Team(
     val shortTag: String = "",
     val normalizedName: String = "",
     val logoBase64: String? = null,
-    val accentColorHex: String = "#1D6BFF",
+    val accentColorHex: String = "#2563EB",
     val clubBio: String? = null,
     val platform: String = PlatformType.CROSSPLAY.name,
     val status: String = TeamStatus.PENDING.name,

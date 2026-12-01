@@ -1,6 +1,6 @@
 {
   "name": "TM ProClubs",
-  "description": "پلتفرم رسمی مدیریت رقابت‌ها، ثبت‌نام تیم‌ها و سوپرلیگ TMProClubs",
+  "description": "پلتفرم رسمی TMPROCLUBS برای مدیریت رویدادها، لیگ‌ها، جام‌ها و باشگاه‌های پروکلابز",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -57,7 +57,7 @@ private enum class PrimaryDestination(
     val unselectedIcon: ImageVector
 ) {
     HOME("خانه", Icons.Rounded.Home, Icons.Outlined.Home),
-    SUPERLEAGUE("سوپرلیگ", Icons.Rounded.EmojiEvents, Icons.Outlined.EmojiEvents),
+    EVENTS("رویدادها", Icons.Rounded.EmojiEvents, Icons.Outlined.EmojiEvents),
     TEAMS("تیم‌ها", Icons.Rounded.Groups, Icons.Outlined.Groups),
     NEWS("اخبار", Icons.Rounded.Newspaper, Icons.Outlined.Newspaper),
     ACCOUNT("حساب", Icons.Rounded.Person, Icons.Outlined.Person)
@@ -150,6 +150,7 @@ private fun AuthenticatedShell(
     val auditLogsState by viewModel.auditLogsState.collectAsStateWithLifecycle()
     val unreadCount by viewModel.unreadNotificationsCount.collectAsStateWithLifecycle()
     val pendingTeamsCount by viewModel.pendingTeamsCount.collectAsStateWithLifecycle()
+    val platformHomeConfig by viewModel.platformHomeConfig.collectAsStateWithLifecycle()
     val activeSeason by viewModel.activeOrSelectedSeason.collectAsStateWithLifecycle()
     val selectedGroupId by viewModel.selectedGroupId.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
@@ -192,7 +193,7 @@ private fun AuthenticatedShell(
     }
 
     val openSeasons = remember(seasons) {
-        seasons.filter { it.statusEnum == SeasonStatus.REGISTRATION_OPEN }
+        seasons.filter { it.isRegistrationAvailable }
     }
 
     val inspectingTeam = remember(inspectingTeamId, approvedTeams, myTeams, adminAllTeams) {
@@ -363,24 +364,29 @@ private fun AuthenticatedShell(
                         }
 
                         OverlayScreen.ADMIN_DASHBOARD -> {
-                            AdminDashboardScreen(
-                                viewModel = viewModel,
-                                seasons = seasons,
-                                groups = groups,
-                                allTeams = if (adminAllTeams.isNotEmpty()) adminAllTeams else approvedTeams,
-                                allPlayers = players,
-                                matches = matches,
-                                announcements = announcements,
-                                auditLogs = auditLogs,
-                                isBusy = isBusy,
-                                onInspectTeam = { team -> inspectingTeamId = team.id },
-                                onBack = { overlay = OverlayScreen.NONE }
-                            )
+                            if (isAdmin) {
+                                AdminDashboardScreen(
+                                    viewModel = viewModel,
+                                    seasons = seasons,
+                                    groups = groups,
+                                    allTeams = if (adminAllTeams.isNotEmpty()) adminAllTeams else approvedTeams,
+                                    allPlayers = players,
+                                    matches = matches,
+                                    announcements = announcements,
+                                    auditLogs = auditLogs,
+                                    isBusy = isBusy,
+                                    onInspectTeam = { team -> inspectingTeamId = team.id },
+                                    onBack = { overlay = OverlayScreen.NONE }
+                                )
+                            } else {
+                                overlay = OverlayScreen.NONE
+                            }
                         }
 
                         OverlayScreen.NONE -> {
                             when (currentDest) {
                                 PrimaryDestination.HOME -> HomeScreen(
+                                    platformHomeConfig = platformHomeConfig,
                                     activeSeason = activeSeason,
                                     seasons = seasons,
                                     approvedTeams = approvedTeams,
@@ -390,17 +396,24 @@ private fun AuthenticatedShell(
                                     isAdmin = isAdmin,
                                     pendingTeamsCount = pendingTeamsCount,
                                     databaseErrorMessage = databaseErrorMessage,
+                                    onSelectEvent = { ev ->
+                                        viewModel.selectSeason(ev.id)
+                                        superleagueInitialTab = SuperleagueTab.STANDINGS
+                                        currentDest = PrimaryDestination.EVENTS
+                                    },
                                     onNavigateToStandings = {
                                         superleagueInitialTab = SuperleagueTab.STANDINGS
-                                        currentDest = PrimaryDestination.SUPERLEAGUE
+                                        currentDest = PrimaryDestination.EVENTS
                                     },
                                     onNavigateToMatches = {
                                         superleagueInitialTab = SuperleagueTab.MATCHES
-                                        currentDest = PrimaryDestination.SUPERLEAGUE
+                                        currentDest = PrimaryDestination.EVENTS
                                     },
                                     onNavigateToTeams = { currentDest = PrimaryDestination.TEAMS },
                                     onNavigateToNews = { currentDest = PrimaryDestination.NEWS },
-                                    onNavigateToAdmin = { overlay = OverlayScreen.ADMIN_DASHBOARD },
+                                    onNavigateToAdmin = {
+                                        if (isAdmin) overlay = OverlayScreen.ADMIN_DASHBOARD
+                                    },
                                     onOpenRegisterTeam = {
                                         editingTeam = null
                                         showRegisterTeamDialog = true
@@ -408,7 +421,7 @@ private fun AuthenticatedShell(
                                     onAnnouncementClick = { readingAnnouncement = it }
                                 )
 
-                                PrimaryDestination.SUPERLEAGUE -> SuperleagueScreen(
+                                PrimaryDestination.EVENTS -> SuperleagueScreen(
                                     seasons = seasons,
                                     activeSeason = activeSeason,
                                     groups = groups,
@@ -418,7 +431,12 @@ private fun AuthenticatedShell(
                                     initialTab = superleagueInitialTab,
                                     onSelectSeason = viewModel::selectSeason,
                                     onSelectGroup = viewModel::selectGroup,
-                                    onTeamClick = { inspectingTeamId = it.id }
+                                    onTeamClick = { inspectingTeamId = it.id },
+                                    onOpenRegisterTeam = { ev ->
+                                        viewModel.selectSeason(ev.id)
+                                        editingTeam = null
+                                        showRegisterTeamDialog = true
+                                    }
                                 )
 
                                 PrimaryDestination.TEAMS -> TeamsScreen(
@@ -505,7 +523,7 @@ private fun AuthenticatedShell(
 
     inspectingTeam?.let { team ->
         val teamPlayers = players.filter { it.teamId == team.id }
-        val seasonName = seasons.firstOrNull { it.id == team.seasonId }?.name ?: "سوپرلیگ"
+        val seasonName = seasons.firstOrNull { it.id == team.seasonId }?.name ?: "TMPROCLUBS"
         val groupName = groups.firstOrNull { it.id == team.groupId }?.name
         val canManageRoster = isAdmin || (team.managerId == currentUserId && team.statusEnum != TeamStatus.REJECTED)
         TeamDetailDialog(

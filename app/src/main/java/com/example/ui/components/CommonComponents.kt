@@ -25,6 +25,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.SubcomposeAsyncImage
 import com.example.data.*
 import com.example.ui.theme.*
 import java.text.SimpleDateFormat
@@ -64,32 +65,32 @@ fun parseHexColor(hex: String, fallback: Color = TmRoyalBlue): Color {
 }
 
 val TEAM_ACCENT_PRESETS = listOf(
-    "#1D6BFF",
-    "#8B5CF6",
+    "#2563EB",
+    "#6366F1",
     "#10B981",
     "#F59E0B",
     "#EF4444",
     "#06B6D4",
     "#EC4899",
-    "#6366F1"
+    "#64748B"
 )
 
 @Composable
 fun CosmicCard(
     modifier: Modifier = Modifier,
-    accentBorder: Color = CosmicBorder.copy(alpha = 0.7f),
+    accentBorder: Color = CosmicBorder,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(16.dp)
     if (onClick != null) {
         Surface(
             onClick = onClick,
             modifier = modifier,
             shape = shape,
-            color = CosmicSurface.copy(alpha = 0.92f),
+            color = CosmicSurface,
             border = BorderStroke(1.dp, accentBorder),
-            tonalElevation = 2.dp
+            tonalElevation = 1.dp
         ) {
             Column(modifier = Modifier.padding(16.dp), content = content)
         }
@@ -97,11 +98,101 @@ fun CosmicCard(
         Surface(
             modifier = modifier,
             shape = shape,
-            color = CosmicSurface.copy(alpha = 0.92f),
+            color = CosmicSurface,
             border = BorderStroke(1.dp, accentBorder),
-            tonalElevation = 2.dp
+            tonalElevation = 1.dp
         ) {
             Column(modifier = Modifier.padding(16.dp), content = content)
+        }
+    }
+}
+
+/**
+ * Displays an admin-uploaded Supabase Storage event cover image using Coil,
+ * or a crisp official TMPROCLUBS stadium/competition fallback when no image is set yet.
+ */
+@Composable
+fun EventCoverImage(
+    coverImageUrl: String?,
+    title: String,
+    eventType: EventType,
+    eventCode: String,
+    modifier: Modifier = Modifier
+) {
+    val typeAccent = eventTypeColor(eventType)
+    val placeholderContent: @Composable () -> Unit = {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            CosmicSurfaceHigh,
+                            CosmicNavy,
+                            typeAccent.copy(alpha = 0.22f)
+                        )
+                    )
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(typeAccent.copy(alpha = 0.16f))
+                        .border(1.dp, typeAccent.copy(alpha = 0.45f), RoundedCornerShape(14.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = eventTypeIcon(eventType),
+                        contentDescription = null,
+                        tint = typeAccent,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+                if (eventCode.isNotBlank()) {
+                    Text(
+                        text = eventCode.uppercase(),
+                        fontFamily = RajdhaniFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        letterSpacing = 2.sp,
+                        color = TextSecondary
+                    )
+                }
+            }
+        }
+    }
+
+    Box(modifier = modifier.clip(RoundedCornerShape(14.dp))) {
+        if (!coverImageUrl.isNullOrBlank()) {
+            SubcomposeAsyncImage(
+                model = coverImageUrl,
+                contentDescription = title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+                loading = {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(CosmicSurfaceHigh),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(22.dp),
+                            strokeWidth = 2.dp,
+                            color = InfinityCyan
+                        )
+                    }
+                },
+                error = { placeholderContent() }
+            )
+        } else {
+            placeholderContent()
         }
     }
 }
@@ -120,13 +211,9 @@ fun TeamCrest(
     Box(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(14.dp))
-            .background(
-                Brush.linearGradient(
-                    listOf(accent.copy(alpha = 0.95f), accent.copy(alpha = 0.45f), CosmicNavy)
-                )
-            )
-            .border(1.2.dp, accent.copy(alpha = 0.85f), RoundedCornerShape(14.dp)),
+            .clip(RoundedCornerShape(12.dp))
+            .background(accent.copy(alpha = 0.18f))
+            .border(1.2.dp, accent.copy(alpha = 0.8f), RoundedCornerShape(12.dp)),
         contentAlignment = Alignment.Center
     ) {
         if (bitmap != null) {
@@ -159,8 +246,8 @@ fun StatusBadge(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(50),
-        color = color.copy(alpha = 0.16f),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.55f))
+        color = color.copy(alpha = 0.15f),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.48f))
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -196,9 +283,28 @@ fun teamStatusColor(status: TeamStatus): Color = when (status) {
 
 fun seasonStatusColor(status: SeasonStatus): Color = when (status) {
     SeasonStatus.REGISTRATION_OPEN -> PitchEmerald
+    SeasonStatus.UPCOMING -> InfinityCyan
     SeasonStatus.ACTIVE -> TmRoyalBlue
     SeasonStatus.COMPLETED -> ChampionGold
     SeasonStatus.ARCHIVED -> TextMuted
+}
+
+fun eventTypeColor(type: EventType): Color = when (type) {
+    EventType.LEAGUE -> TmRoyalBlue
+    EventType.CUP -> ChampionGold
+    EventType.TOURNAMENT -> InfinityCyan
+    EventType.NATIONS_LEAGUE -> PitchEmerald
+    EventType.REGISTRATION -> WarningAmber
+    EventType.CUSTOM -> InfinityViolet
+}
+
+fun eventTypeIcon(type: EventType): ImageVector = when (type) {
+    EventType.LEAGUE -> Icons.Rounded.Leaderboard
+    EventType.CUP -> Icons.Rounded.EmojiEvents
+    EventType.TOURNAMENT -> Icons.Rounded.MilitaryTech
+    EventType.NATIONS_LEAGUE -> Icons.Rounded.Public
+    EventType.REGISTRATION -> Icons.Rounded.AppRegistration
+    EventType.CUSTOM -> Icons.Rounded.SportsEsports
 }
 
 fun matchStatusColor(status: MatchStatus): Color = when (status) {
@@ -264,7 +370,7 @@ fun EmptyStatePanel(
 ) {
     CosmicCard(
         modifier = modifier.fillMaxWidth(),
-        accentBorder = CosmicBorder.copy(alpha = 0.5f)
+        accentBorder = CosmicBorder
     ) {
         Column(
             modifier = Modifier
@@ -275,17 +381,17 @@ fun EmptyStatePanel(
         ) {
             Box(
                 modifier = Modifier
-                    .size(58.dp)
+                    .size(56.dp)
                     .clip(CircleShape)
-                    .background(InfinityViolet.copy(alpha = 0.14f))
-                    .border(1.dp, InfinityViolet.copy(alpha = 0.35f), CircleShape),
+                    .background(TmRoyalBlue.copy(alpha = 0.14f))
+                    .border(1.dp, TmRoyalBlue.copy(alpha = 0.35f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
                     tint = InfinityCyan,
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier.size(26.dp)
                 )
             }
             Text(
@@ -304,7 +410,7 @@ fun EmptyStatePanel(
                 Spacer(Modifier.height(4.dp))
                 Button(
                     onClick = onActionClick,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Text(actionLabel)
@@ -318,7 +424,7 @@ fun EmptyStatePanel(
 fun ErrorBanner(message: String, modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         color = AlertCrimson.copy(alpha = 0.14f),
         border = BorderStroke(1.dp, AlertCrimson.copy(alpha = 0.45f))
     ) {

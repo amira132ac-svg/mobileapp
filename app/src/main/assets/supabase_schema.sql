@@ -1,7 +1,7 @@
 -- ============================================================================
--- TM PROCLUBS - SUPABASE POSTGRESQL SCHEMA, TRIGGERS & ROW-LEVEL SECURITY (RLS)
--- Copy and run this complete script in Supabase Dashboard -> SQL Editor
--- (Safe to re-run multiple times; refreshes PostgREST schema cache automatically)
+-- TMPROCLUBS PLATFORM - SUPABASE POSTGRESQL SCHEMA, STORAGE & RLS POLICIES
+-- Non-destructive migration: preserves all existing tables and data.
+-- Run in Supabase Dashboard -> SQL Editor (safe to re-run multiple times).
 -- ============================================================================
 
 create extension if not exists "pgcrypto";
@@ -27,12 +27,12 @@ create table if not exists public.admins (
   created_at timestamptz not null default now()
 );
 
--- 3. Superleague Seasons
+-- 3. Platform Events & Competitions (stored in public.seasons for full backwards compatibility)
 create table if not exists public.seasons (
   id uuid primary key default gen_random_uuid(),
   name text not null,
   code text not null,
-  status text not null check (status in ('REGISTRATION_OPEN', 'ACTIVE', 'COMPLETED', 'ARCHIVED')),
+  status text not null default 'REGISTRATION_OPEN',
   registration_start text not null,
   registration_end text not null,
   max_teams integer not null default 16,
@@ -43,7 +43,34 @@ create table if not exists public.seasons (
   updated_at timestamptz not null default now()
 );
 
--- 4. Superleague Groups / Divisions
+-- Non-destructive event platform columns on public.seasons
+alter table public.seasons add column if not exists event_type text not null default 'LEAGUE';
+alter table public.seasons add column if not exists custom_type_label text;
+alter table public.seasons add column if not exists cover_image_url text;
+alter table public.seasons add column if not exists cover_image_path text;
+alter table public.seasons add column if not exists featured_on_home boolean not null default false;
+alter table public.seasons add column if not exists display_order integer not null default 0;
+alter table public.seasons add column if not exists registration_enabled boolean not null default true;
+alter table public.seasons add column if not exists format_label text;
+alter table public.seasons add column if not exists platform_requirement text not null default 'CROSSPLAY';
+alter table public.seasons add column if not exists min_players integer not null default 5;
+alter table public.seasons add column if not exists max_players integer not null default 23;
+alter table public.seasons add column if not exists entry_info text;
+alter table public.seasons add column if not exists prize_info text;
+alter table public.seasons add column if not exists rules_summary text;
+
+-- Allow UPCOMING status in addition to existing statuses
+alter table public.seasons drop constraint if exists seasons_status_check;
+alter table public.seasons add constraint seasons_status_check check (
+  status in ('UPCOMING', 'REGISTRATION_OPEN', 'ACTIVE', 'COMPLETED', 'ARCHIVED')
+);
+
+alter table public.seasons drop constraint if exists seasons_event_type_check;
+alter table public.seasons add constraint seasons_event_type_check check (
+  event_type in ('LEAGUE', 'CUP', 'TOURNAMENT', 'NATIONS_LEAGUE', 'REGISTRATION', 'CUSTOM')
+);
+
+-- 4. Event Groups / Divisions
 create table if not exists public.groups (
   id uuid primary key default gen_random_uuid(),
   season_id uuid not null references public.seasons(id) on delete cascade,
@@ -55,7 +82,7 @@ create table if not exists public.groups (
   updated_at timestamptz not null default now()
 );
 
--- 5. Teams (with unique normalized_name per season to prevent duplicates)
+-- 5. Teams (unique normalized_name per event to prevent duplicates)
 create table if not exists public.teams (
   id uuid primary key default gen_random_uuid(),
   season_id uuid not null references public.seasons(id) on delete cascade,
@@ -65,7 +92,7 @@ create table if not exists public.teams (
   short_tag text not null,
   normalized_name text not null,
   logo_base64 text,
-  accent_color_hex text not null default '#1D6BFF',
+  accent_color_hex text not null default '#2563EB',
   club_bio text,
   platform text not null check (platform in ('PS5', 'XBOX', 'PC', 'CROSSPLAY')),
   status text not null default 'PENDING' check (status in ('PENDING', 'APPROVED', 'REJECTED', 'NEEDS_CORRECTION')),
@@ -94,7 +121,7 @@ create table if not exists public.players (
   updated_at timestamptz not null default now()
 );
 
--- 7. Official Superleague Matches
+-- 7. Official Event Matches
 create table if not exists public.matches (
   id uuid primary key default gen_random_uuid(),
   season_id uuid not null references public.seasons(id) on delete cascade,
@@ -136,7 +163,7 @@ create table if not exists public.result_audit_logs (
   created_at timestamptz not null default now()
 );
 
--- 9. Official Announcements & News
+-- 9. Official Platform Announcements & News
 create table if not exists public.announcements (
   id uuid primary key default gen_random_uuid(),
   title text not null,
@@ -164,7 +191,6 @@ create table if not exists public.notifications (
   created_at timestamptz not null default now()
 );
 
--- Ensure notifications.type check constraint allows all notification types
 alter table public.notifications drop constraint if exists notifications_type_check;
 alter table public.notifications add constraint notifications_type_check check (
   type in (
@@ -178,6 +204,23 @@ alter table public.notifications add constraint notifications_type_check check (
     'ANNOUNCEMENT'
   )
 );
+
+-- 11. Admin-Managed Homepage & Platform Settings
+create table if not exists public.platform_settings (
+  id text primary key default 'homepage',
+  hero_title text not null default 'پلتفرم رسمی TMPROCLUBS',
+  hero_subtitle text not null default 'مرکز رسمی مدیریت لیگ‌ها، جام‌ها، تورنمنت‌ها و رقابت‌های باشگاهی پروکلابز',
+  banner_notice text,
+  show_stats_strip boolean not null default true,
+  show_upcoming_matches boolean not null default true,
+  show_news_section boolean not null default true,
+  featured_event_id uuid references public.seasons(id) on delete set null,
+  updated_at timestamptz not null default now()
+);
+
+insert into public.platform_settings (id)
+values ('homepage')
+on conflict (id) do nothing;
 
 -- Bootstrap Admin registration (ensures primary admin account is always present in public.admins)
 insert into public.admins (uid, email, added_by)
@@ -221,6 +264,9 @@ create trigger trg_matches_updated_at before update on public.matches for each r
 
 drop trigger if exists trg_announcements_updated_at on public.announcements;
 create trigger trg_announcements_updated_at before update on public.announcements for each row execute function public.set_updated_at();
+
+drop trigger if exists trg_platform_settings_updated_at on public.platform_settings;
+create trigger trg_platform_settings_updated_at before update on public.platform_settings for each row execute function public.set_updated_at();
 
 -- Helper function checking if current user is an administrator
 create or replace function public.is_admin()
@@ -301,6 +347,7 @@ alter table public.matches enable row level security;
 alter table public.result_audit_logs enable row level security;
 alter table public.announcements enable row level security;
 alter table public.notifications enable row level security;
+alter table public.platform_settings enable row level security;
 
 -- Drop & recreate RLS Policies cleanly
 drop policy if exists "Users view own profile or admin" on public.users;
@@ -383,5 +430,47 @@ create policy "Notifications readable by owner" on public.notifications for sele
 create policy "Notifications insert by admin" on public.notifications for insert with check (public.is_admin());
 create policy "Notifications update seen by owner" on public.notifications for update using (auth.uid() = user_id);
 
--- Force PostgREST to immediately reload schema cache so all tables are active right away
+drop policy if exists "Platform settings readable by authenticated" on public.platform_settings;
+drop policy if exists "Platform settings managed by admin" on public.platform_settings;
+create policy "Platform settings readable by authenticated" on public.platform_settings for select using (auth.uid() is not null);
+create policy "Platform settings managed by admin" on public.platform_settings for all using (public.is_admin());
+
+-- ============================================================================
+-- SUPABASE STORAGE: Event Cover Images Bucket (event-covers)
+-- ============================================================================
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'event-covers',
+  'event-covers',
+  true,
+  5242880,
+  array['image/jpeg', 'image/png', 'image/webp']
+)
+on conflict (id) do update set
+  public = true,
+  file_size_limit = 5242880,
+  allowed_mime_types = array['image/jpeg', 'image/png', 'image/webp'];
+
+drop policy if exists "Public read event covers" on storage.objects;
+drop policy if exists "Admins upload event covers" on storage.objects;
+drop policy if exists "Admins update event covers" on storage.objects;
+drop policy if exists "Admins delete event covers" on storage.objects;
+
+create policy "Public read event covers"
+on storage.objects for select
+using (bucket_id = 'event-covers');
+
+create policy "Admins upload event covers"
+on storage.objects for insert
+with check (bucket_id = 'event-covers' and public.is_admin());
+
+create policy "Admins update event covers"
+on storage.objects for update
+using (bucket_id = 'event-covers' and public.is_admin());
+
+create policy "Admins delete event covers"
+on storage.objects for delete
+using (bucket_id = 'event-covers' and public.is_admin());
+
+-- Force PostgREST to immediately reload schema cache so all tables and columns are active right away
 notify pgrst, 'reload schema';

@@ -130,7 +130,7 @@ fun TeamRegistrationDialog(
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     if (editingTeam == null && openSeasons.isEmpty()) {
-                        ErrorBanner("در حال حاضر هیچ فصلی با وضعیت «ثبت‌نام باز» وجود ندارد. مدیر مسابقات باید ابتدا فصل را ایجاد یا وضعیت آن را به «ثبت‌نام باز» تغییر دهد.")
+                        ErrorBanner("در حال حاضر هیچ رویدادی با ثبت‌نام باز وجود ندارد. مدیر مسابقات باید ابتدا رویداد را ایجاد یا امکان ثبت‌نام آن را فعال کند.")
                         if (isAdmin) {
                             OutlinedButton(
                                 onClick = {
@@ -142,7 +142,7 @@ fun TeamRegistrationDialog(
                             ) {
                                 Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text("باز کردن پنل مدیریت برای ایجاد/باز کردن فصل")
+                                Text("باز کردن پنل مدیریت برای ایجاد/باز کردن رویداد")
                             }
                         }
                     } else if (editingTeam == null) {
@@ -168,7 +168,7 @@ fun TeamRegistrationDialog(
                     }
 
                     if (editingTeam == null && openSeasons.isNotEmpty()) {
-                        Text("انتخاب فصل مسابقه", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+                        Text("انتخاب رویداد / رقابت", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(openSeasons, key = { it.id }) { s ->
                                 FilterChip(

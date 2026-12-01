@@ -24,9 +24,10 @@ import com.example.ui.components.*
 import com.example.ui.theme.*
 
 enum class AdminTab(val labelFa: String) {
+    EVENTS("رویدادها"),
     REGISTRATIONS("تأیید تیم‌ها"),
-    SEASONS("فصل‌ها"),
     COMPETITION("گروه‌ها و مسابقات"),
+    HOMEPAGE("صفحه اصلی"),
     NEWS("اطلاعیه‌ها"),
     AUDIT("گزارش نتایج")
 }
@@ -46,7 +47,32 @@ fun AdminDashboardScreen(
     onInspectTeam: (Team) -> Unit,
     onBack: () -> Unit
 ) {
-    var activeTab by remember { mutableStateOf(AdminTab.REGISTRATIONS) }
+    val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
+    val platformHomeConfig by viewModel.platformHomeConfig.collectAsStateWithLifecycle()
+    val databaseErrorMessage by viewModel.databaseErrorMessage.collectAsStateWithLifecycle()
+    val tableHealth by viewModel.tableHealth.collectAsStateWithLifecycle()
+    val isCheckingTables by viewModel.isCheckingTables.collectAsStateWithLifecycle()
+
+    if (!isAdmin) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(CosmicVoid)
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            EmptyStatePanel(
+                icon = Icons.Rounded.Lock,
+                title = "دسترسی غیرمجاز",
+                message = "فقط مدیران مجاز پلتفرم TMPROCLUBS به پنل مدیریت دسترسی دارند.",
+                actionLabel = "بازگشت",
+                onActionClick = onBack
+            )
+        }
+        return
+    }
+
+    var activeTab by remember { mutableStateOf(AdminTab.EVENTS) }
     var statusFilter by remember { mutableStateOf<TeamStatus?>(TeamStatus.PENDING) }
     var selectedSeasonId by remember(seasons) {
         mutableStateOf(
@@ -56,7 +82,8 @@ fun AdminDashboardScreen(
     }
 
     // Modal triggers
-    var showCreateSeason by remember { mutableStateOf(false) }
+    var showCreateEvent by remember { mutableStateOf(false) }
+    var editingEvent by remember { mutableStateOf<Season?>(null) }
     var showCreateGroup by remember { mutableStateOf(false) }
     var showCreateMatch by remember { mutableStateOf(false) }
     var showAutoFixtures by remember { mutableStateOf(false) }
@@ -69,14 +96,9 @@ fun AdminDashboardScreen(
     var deleteTeamTarget by remember { mutableStateOf<Team?>(null) }
     var showDbSetupDialog by remember { mutableStateOf(false) }
 
-    val databaseErrorMessage by viewModel.databaseErrorMessage.collectAsStateWithLifecycle()
-    val tableHealth by viewModel.tableHealth.collectAsStateWithLifecycle()
-    val isCheckingTables by viewModel.isCheckingTables.collectAsStateWithLifecycle()
-
     val seasonNameMap = remember(seasons) { seasons.associate { it.id to it.name } }
     val groupNameMap = remember(groups) { groups.associate { it.id to it.name } }
     val playerCountByTeam = remember(allPlayers) { allPlayers.groupingBy { it.teamId }.eachCount() }
-
     val pendingCount = remember(allTeams) { allTeams.count { it.statusEnum == TeamStatus.PENDING } }
 
     Column(
@@ -101,9 +123,9 @@ fun AdminDashboardScreen(
                     Icon(Icons.Rounded.ArrowForward, contentDescription = "بازگشت")
                 }
                 Column {
-                    Text("پنل مدیریت سوپرلیگ", style = MaterialTheme.typography.titleLarge, color = ChampionGold)
+                    Text("پنل مدیریت TMPROCLUBS", style = MaterialTheme.typography.titleLarge, color = ChampionGold)
                     Text(
-                        text = "${pendingCount.toFa()} درخواست در انتظار بررسی • ${seasons.size.toFa()} فصل",
+                        text = "${seasons.size.toFa()} رویداد • ${pendingCount.toFa()} درخواست تیم در انتظار",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
                     )
@@ -122,7 +144,7 @@ fun AdminDashboardScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Storage,
-                        contentDescription = "وضعیت جداول دیتابیس Supabase",
+                        contentDescription = "وضعیت دیتابیس و Storage در Supabase",
                         tint = if (!databaseErrorMessage.isNullOrBlank()) WarningAmber else PitchEmerald
                     )
                 }
@@ -130,7 +152,7 @@ fun AdminDashboardScreen(
                     onClick = { viewModel.refreshData() },
                     modifier = Modifier.testTag("admin_refresh_button")
                 ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "بروزرسانی لحظه‌ای از Supabase", tint = InfinityCyan)
+                    Icon(Icons.Rounded.Refresh, contentDescription = "بروزرسانی از Supabase", tint = InfinityCyan)
                 }
                 StatusBadge("ادمین", ChampionGold, Icons.Rounded.AdminPanelSettings)
             }
@@ -183,7 +205,7 @@ fun AdminDashboardScreen(
                     Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = WarningAmber)
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "نیاز به تکمیل جداول دیتابیس Supabase",
+                            text = "نیاز به تکمیل جداول یا Storage در Supabase",
                             style = MaterialTheme.typography.titleSmall,
                             color = WarningAmber,
                             fontWeight = FontWeight.Bold
@@ -210,6 +232,156 @@ fun AdminDashboardScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             when (activeTab) {
+                AdminTab.EVENTS -> {
+                    item {
+                        Button(
+                            onClick = { showCreateEvent = true },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("admin_create_event_button")
+                        ) {
+                            Icon(Icons.Rounded.AddCircleOutline, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("ایجاد رویداد جدید (لیگ / جام / تورنمنت / ثبت‌نام)", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    if (seasons.isEmpty()) {
+                        item {
+                            EmptyStatePanel(
+                                icon = Icons.Rounded.EmojiEvents,
+                                title = "هنوز رویدادی ساخته نشده است",
+                                message = "اولین رویداد پلتفرم TMPROCLUBS را همراه با تصویر کاور، نوع رقابت و تنظیمات ثبت‌نام ایجاد کنید.",
+                                actionLabel = if (!databaseErrorMessage.isNullOrBlank()) "بررسی و ساخت جداول Supabase" else null,
+                                onActionClick = if (!databaseErrorMessage.isNullOrBlank()) {
+                                    {
+                                        viewModel.checkDatabaseHealth()
+                                        showDbSetupDialog = true
+                                    }
+                                } else null
+                            )
+                        }
+                    } else {
+                        items(seasons, key = { it.id }) { season ->
+                            CosmicCard(accentBorder = CosmicBorder) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    EventCoverImage(
+                                        coverImageUrl = season.coverImageUrl,
+                                        title = season.name,
+                                        eventType = season.eventTypeEnum,
+                                        eventCode = season.code,
+                                        modifier = Modifier.size(68.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            StatusBadge(season.displayTypeLabel, eventTypeColor(season.eventTypeEnum))
+                                            StatusBadge(season.statusEnum.labelFa, seasonStatusColor(season.statusEnum))
+                                        }
+                                        Text(season.name, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                        Text(
+                                            text = "کد: ${season.code} • سقف: ${season.maxTeams.toFa()} تیم • ${season.platformEnum.labelFa}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextSecondary
+                                        )
+                                        Text(
+                                            text = "ثبت‌نام: ${season.registrationStart.toPersianDigits()} تا ${season.registrationEnd.toPersianDigits()}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextMuted
+                                        )
+                                    }
+                                }
+
+                                Spacer(Modifier.height(10.dp))
+
+                                // Quick Registration & Featured switches
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Switch(
+                                            checked = season.registrationEnabled,
+                                            onCheckedChange = { enabled ->
+                                                viewModel.updateEventRegistrationEnabled(season.id, enabled)
+                                            }
+                                        )
+                                        Text("ثبت‌نام باز", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Switch(
+                                            checked = season.featuredOnHome,
+                                            onCheckedChange = { featured ->
+                                                viewModel.updateEventFeatured(season.id, featured)
+                                            }
+                                        )
+                                        Text("ویژه صفحه اصلی", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                                    }
+                                }
+
+                                Spacer(Modifier.height(8.dp))
+                                Text("تغییر وضعیت رویداد:", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                Spacer(Modifier.height(6.dp))
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    items(SeasonStatus.entries) { st ->
+                                        FilterChip(
+                                            selected = season.statusEnum == st,
+                                            onClick = {
+                                                if (season.statusEnum != st) {
+                                                    viewModel.updateSeasonStatus(season.id, st)
+                                                }
+                                            },
+                                            label = { Text(st.labelFa) }
+                                        )
+                                    }
+                                }
+
+                                Spacer(Modifier.height(10.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { editingEvent = season },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("edit_event_${season.id}")
+                                    ) {
+                                        Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("ویرایش و کاور")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { deleteSeasonTarget = season },
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, AlertCrimson.copy(alpha = 0.6f)),
+                                        modifier = Modifier.testTag("delete_event_${season.id}")
+                                    ) {
+                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف رویداد", tint = AlertCrimson, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("حذف", color = AlertCrimson)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 AdminTab.REGISTRATIONS -> {
                     item {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -244,7 +416,7 @@ fun AdminDashboardScreen(
                         items(filteredTeams, key = { it.id }) { team ->
                             AdminTeamReviewCard(
                                 team = team,
-                                seasonName = seasonNameMap[team.seasonId] ?: "سوپرلیگ",
+                                seasonName = seasonNameMap[team.seasonId] ?: "TMPROCLUBS",
                                 groupName = team.groupId?.let { groupNameMap[it] },
                                 playersCount = playerCountByTeam[team.id] ?: team.playerCount.toInt(),
                                 onInspect = { onInspectTeam(team) },
@@ -258,95 +430,13 @@ fun AdminDashboardScreen(
                     }
                 }
 
-                AdminTab.SEASONS -> {
-                    item {
-                        Button(
-                            onClick = { showCreateSeason = true },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp)
-                                .testTag("admin_create_season_button")
-                        ) {
-                            Icon(Icons.Rounded.AddCircleOutline, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("ایجاد فصل جدید سوپرلیگ", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    if (seasons.isEmpty()) {
-                        item {
-                            EmptyStatePanel(
-                                icon = Icons.Rounded.EmojiEvents,
-                                title = "هنوز فصلی ساخته نشده است",
-                                message = "اولین فصل سوپرلیگ را بسازید و بازه ثبت‌نام آن را مشخص کنید تا مدیران بتوانند تیم‌های خود را ثبت کنند.",
-                                actionLabel = if (!databaseErrorMessage.isNullOrBlank()) "بررسی و ساخت جداول Supabase" else null,
-                                onActionClick = if (!databaseErrorMessage.isNullOrBlank()) {
-                                    {
-                                        viewModel.checkDatabaseHealth()
-                                        showDbSetupDialog = true
-                                    }
-                                } else null
-                            )
-                        }
-                    } else {
-                        items(seasons, key = { it.id }) { season ->
-                            CosmicCard(accentBorder = seasonStatusColor(season.statusEnum).copy(alpha = 0.6f)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(season.name, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                                        Text(
-                                            text = "کد: ${season.code} • سقف تیم‌ها: ${season.maxTeams.toFa()}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = TextSecondary
-                                        )
-                                        Text(
-                                            text = "ثبت‌نام: ${season.registrationStart.toPersianDigits()} تا ${season.registrationEnd.toPersianDigits()}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = TextMuted
-                                        )
-                                    }
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        StatusBadge(season.statusEnum.labelFa, seasonStatusColor(season.statusEnum))
-                                        IconButton(onClick = { deleteSeasonTarget = season }) {
-                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف فصل", tint = AlertCrimson)
-                                        }
-                                    }
-                                }
-                                Spacer(Modifier.height(10.dp))
-                                Text("تغییر وضعیت فصل:", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                                Spacer(Modifier.height(6.dp))
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    items(SeasonStatus.entries) { st ->
-                                        FilterChip(
-                                            selected = season.statusEnum == st,
-                                            onClick = {
-                                                if (season.statusEnum != st) {
-                                                    viewModel.updateSeasonStatus(season.id, st)
-                                                }
-                                            },
-                                            label = { Text(st.labelFa) }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
                 AdminTab.COMPETITION -> {
                     if (seasons.isEmpty()) {
                         item {
                             EmptyStatePanel(
                                 icon = Icons.Rounded.EventNote,
-                                title = "ابتدا یک فصل ایجاد کنید",
-                                message = "برای ساخت گروه‌ها و برنامه‌ریزی مسابقات، ابتدا از تب «فصل‌ها» یک فصل جدید بسازید."
+                                title = "ابتدا یک رویداد ایجاد کنید",
+                                message = "برای ساخت گروه‌ها و برنامه‌ریزی مسابقات، ابتدا از تب «رویدادها» یک رقابت جدید بسازید."
                             )
                         }
                     } else {
@@ -410,9 +500,8 @@ fun AdminDashboardScreen(
                             }
                         }
 
-                        // Groups List
                         item {
-                            SectionHeader("گروه‌های فصل (${seasonGroups.size.toFa()})")
+                            SectionHeader("گروه‌های رویداد (${seasonGroups.size.toFa()})")
                         }
                         if (seasonGroups.isEmpty()) {
                             item {
@@ -439,7 +528,6 @@ fun AdminDashboardScreen(
                             }
                         }
 
-                        // Matches List with Official Result Controls
                         item {
                             SectionHeader("مسابقات و ثبت نتایج رسمی (${seasonMatches.size.toFa()})")
                         }
@@ -447,7 +535,7 @@ fun AdminDashboardScreen(
                             item {
                                 EmptyStatePanel(
                                     icon = Icons.Rounded.SportsSoccer,
-                                    title = "مسابقه‌ای در این فصل ثبت نشده است",
+                                    title = "مسابقه‌ای در این رویداد ثبت نشده است",
                                     message = "تیم‌های تأییدشده را به گروه‌ها تخصیص دهید و سپس مسابقه بسازید یا برنامه خودکار تولید کنید."
                                 )
                             }
@@ -502,6 +590,27 @@ fun AdminDashboardScreen(
                                 }
                             }
                         }
+                    }
+                }
+
+                AdminTab.HOMEPAGE -> {
+                    item {
+                        HomepageContentManagerCard(
+                            currentConfig = platformHomeConfig,
+                            seasons = seasons,
+                            isBusy = isBusy,
+                            onSave = { title, subtitle, notice, showStats, showMatches, showNews, featuredId ->
+                                viewModel.updatePlatformHomeConfig(
+                                    heroTitle = title,
+                                    heroSubtitle = subtitle,
+                                    bannerNotice = notice,
+                                    showStatsStrip = showStats,
+                                    showUpcomingMatches = showMatches,
+                                    showNewsSection = showNews,
+                                    featuredEventId = featuredId
+                                )
+                            }
+                        )
                     }
                 }
 
@@ -603,13 +712,71 @@ fun AdminDashboardScreen(
 
     // --- ADMIN DIALOGS ---
 
-    if (showCreateSeason) {
-        CreateSeasonDialog(
+    if (showCreateEvent) {
+        EventEditorDialog(
+            existing = null,
             isBusy = isBusy,
-            onDismiss = { showCreateSeason = false },
-            onSubmit = { name, code, start, end, maxTeams, desc ->
-                viewModel.createSeason(name, code, start, end, maxTeams, desc) {
-                    showCreateSeason = false
+            onDismiss = { showCreateEvent = false },
+            onSubmit = { res ->
+                viewModel.createEvent(
+                    name = res.name,
+                    code = res.code,
+                    eventType = res.eventType,
+                    customTypeLabel = res.customTypeLabel,
+                    status = res.status,
+                    registrationEnabled = res.registrationEnabled,
+                    registrationStart = res.registrationStart,
+                    registrationEnd = res.registrationEnd,
+                    maxTeams = res.maxTeams,
+                    minPlayers = res.minPlayers,
+                    maxPlayers = res.maxPlayers,
+                    platformRequirement = res.platformRequirement,
+                    formatLabel = res.formatLabel,
+                    entryInfo = res.entryInfo,
+                    prizeInfo = res.prizeInfo,
+                    rulesSummary = res.rulesSummary,
+                    description = res.description,
+                    featuredOnHome = res.featuredOnHome,
+                    displayOrder = res.displayOrder,
+                    coverImageBytes = res.coverImageBytes
+                ) {
+                    showCreateEvent = false
+                }
+            }
+        )
+    }
+
+    editingEvent?.let { targetEvent ->
+        EventEditorDialog(
+            existing = targetEvent,
+            isBusy = isBusy,
+            onDismiss = { editingEvent = null },
+            onSubmit = { res ->
+                viewModel.updateEvent(
+                    existing = targetEvent,
+                    name = res.name,
+                    code = res.code,
+                    eventType = res.eventType,
+                    customTypeLabel = res.customTypeLabel,
+                    status = res.status,
+                    registrationEnabled = res.registrationEnabled,
+                    registrationStart = res.registrationStart,
+                    registrationEnd = res.registrationEnd,
+                    maxTeams = res.maxTeams,
+                    minPlayers = res.minPlayers,
+                    maxPlayers = res.maxPlayers,
+                    platformRequirement = res.platformRequirement,
+                    formatLabel = res.formatLabel,
+                    entryInfo = res.entryInfo,
+                    prizeInfo = res.prizeInfo,
+                    rulesSummary = res.rulesSummary,
+                    description = res.description,
+                    featuredOnHome = res.featuredOnHome,
+                    displayOrder = res.displayOrder,
+                    newCoverImageBytes = res.coverImageBytes,
+                    removeCoverImage = res.removeCoverImage
+                ) {
+                    editingEvent = null
                 }
             }
         )
@@ -730,12 +897,12 @@ fun AdminDashboardScreen(
         AlertDialog(
             onDismissRequest = { deleteSeasonTarget = null },
             containerColor = CosmicNavy,
-            title = { Text("حذف فصل ${season.name}") },
-            text = { Text("آیا مطمئن هستید که می‌خواهید این فصل و تمام گروه‌ها و تیم‌های زیرمجموعه آن را از Supabase حذف کنید؟ این عمل قابل بازگشت نیست.") },
+            title = { Text("حذف رویداد ${season.name}") },
+            text = { Text("آیا مطمئن هستید که می‌خواهید این رویداد و تمام گروه‌ها، مسابقات، تیم‌های زیرمجموعه و تصویر کاور آن را از Supabase حذف کنید؟ این عمل قابل بازگشت نیست.") },
             confirmButton = {
                 Button(
                     onClick = {
-                        viewModel.deleteSeason(season.id)
+                        viewModel.deleteSeason(season)
                         deleteSeasonTarget = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = AlertCrimson)
@@ -775,6 +942,157 @@ fun AdminDashboardScreen(
             onRefreshCheck = { viewModel.refreshData() },
             onDismiss = { showDbSetupDialog = false }
         )
+    }
+}
+
+@Composable
+private fun HomepageContentManagerCard(
+    currentConfig: PlatformHomeConfig,
+    seasons: List<Season>,
+    isBusy: Boolean,
+    onSave: (
+        heroTitle: String,
+        heroSubtitle: String,
+        bannerNotice: String?,
+        showStatsStrip: Boolean,
+        showUpcomingMatches: Boolean,
+        showNewsSection: Boolean,
+        featuredEventId: String?
+    ) -> Unit
+) {
+    var heroTitle by remember(currentConfig) { mutableStateOf(currentConfig.heroTitle) }
+    var heroSubtitle by remember(currentConfig) { mutableStateOf(currentConfig.heroSubtitle) }
+    var bannerNotice by remember(currentConfig) { mutableStateOf(currentConfig.bannerNotice.orEmpty()) }
+    var showStatsStrip by remember(currentConfig) { mutableStateOf(currentConfig.showStatsStrip) }
+    var showUpcomingMatches by remember(currentConfig) { mutableStateOf(currentConfig.showUpcomingMatches) }
+    var showNewsSection by remember(currentConfig) { mutableStateOf(currentConfig.showNewsSection) }
+    var featuredEventId by remember(currentConfig) { mutableStateOf(currentConfig.featuredEventId) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    CosmicCard(accentBorder = CosmicBorder) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Rounded.Tune, contentDescription = null, tint = ChampionGold)
+                Text("مدیریت محتوای صفحه اصلی پلتفرم", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+            }
+            Text(
+                text = "عنوان هدر، پیام بالای صفحه، رویداد ویژه و بخش‌های قابل نمایش در صفحه اصلی کاربران را مستقیم از اینجا تنظیم کنید.",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+
+            OutlinedTextField(
+                value = heroTitle,
+                onValueChange = { if (it.length <= 80) heroTitle = it },
+                label = { Text("عنوان اصلی صفحه خانه *") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("home_config_title_input")
+            )
+
+            OutlinedTextField(
+                value = heroSubtitle,
+                onValueChange = { if (it.length <= 160) heroSubtitle = it },
+                label = { Text("زیرعنوان معرفی پلتفرم *") },
+                minLines = 2,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = bannerNotice,
+                onValueChange = { if (it.length <= 220) bannerNotice = it },
+                label = { Text("اعلان یا نوار اطلاعیه بالای صفحه اصلی (اختیاری)") },
+                placeholder = { Text("در صورت خالی بودن، نوار اعلان نمایش داده نمی‌شود") },
+                minLines = 2,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Text("رویداد ویژه در اسپات‌لایت صفحه اصلی:", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    FilterChip(
+                        selected = featuredEventId == null,
+                        onClick = { featuredEventId = null },
+                        label = { Text("انتخاب خودکار") }
+                    )
+                }
+                items(seasons, key = { it.id }) { s ->
+                    FilterChip(
+                        selected = featuredEventId == s.id,
+                        onClick = { featuredEventId = s.id },
+                        label = { Text(s.name) }
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = CosmicNavy,
+                border = BorderStroke(1.dp, CosmicBorder)
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("نمایش نوار آمار زنده پلتفرم", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        Switch(checked = showStatsStrip, onCheckedChange = { showStatsStrip = it })
+                    }
+                    HorizontalDivider(color = CosmicBorder.copy(alpha = 0.4f))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("نمایش بخش مسابقات پیش رو", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        Switch(checked = showUpcomingMatches, onCheckedChange = { showUpcomingMatches = it })
+                    }
+                    HorizontalDivider(color = CosmicBorder.copy(alpha = 0.4f))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("نمایش بخش آخرین اخبار و اطلاعیه‌ها", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        Switch(checked = showNewsSection, onCheckedChange = { showNewsSection = it })
+                    }
+                }
+            }
+
+            if (error != null) ErrorBanner(error!!)
+
+            Button(
+                onClick = {
+                    if (heroTitle.trim().length < 2) {
+                        error = "عنوان اصلی نباید خالی باشد."
+                    } else {
+                        error = null
+                        onSave(
+                            heroTitle.trim(),
+                            heroSubtitle.trim().ifBlank { "مرکز رسمی رقابت‌های باشگاهی پروکلابز" },
+                            bannerNotice.trim().takeIf { it.isNotEmpty() },
+                            showStatsStrip,
+                            showUpcomingMatches,
+                            showNewsSection,
+                            featuredEventId
+                        )
+                    }
+                },
+                enabled = !isBusy,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("save_homepage_config_button")
+            ) {
+                Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("ذخیره تنظیمات صفحه اصلی", fontWeight = FontWeight.Bold)
+            }
+        }
     }
 }
 

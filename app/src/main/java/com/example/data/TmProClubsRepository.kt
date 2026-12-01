@@ -18,7 +18,7 @@ class TmProClubsRepository {
     private fun <T> pollSupabaseFlow(fetcher: suspend () -> T): Flow<UiState<T>> = channelFlow {
         suspend fun fetchAndEmit() {
             if (!SupabaseClientManager.isConfigured()) {
-                send(UiState.Error("کلیدهای اتصال Supabase هنوز تنظیم نشده‌اند."))
+                send(UiState.Error("اتصال Supabase در پیکربندی پروژه تنظیم نشده است."))
                 return
             }
             try {
@@ -31,17 +31,14 @@ class TmProClubsRepository {
             }
         }
 
-        // Initial fetch
         fetchAndEmit()
 
-        // React immediately to any local mutation or credential update
         val triggerJob = launch {
             SupabaseClientManager.refreshTrigger.collect {
                 fetchAndEmit()
             }
         }
 
-        // Periodic background sync every 8 seconds across devices
         try {
             while (true) {
                 delay(8_000L)
@@ -61,6 +58,11 @@ class TmProClubsRepository {
         return list
     }
 
+    private fun JSONObject.optNullableString(key: String): String? {
+        if (isNull(key)) return null
+        return optString(key, "").takeIf { it.isNotBlank() && it != "null" }
+    }
+
     // --- JSON MAPPERS ---
 
     private fun parseUserProfile(obj: JSONObject): UserProfile = UserProfile(
@@ -71,7 +73,7 @@ class TmProClubsRepository {
         displayName = obj.optString("display_name", ""),
         email = obj.optString("email", ""),
         eaId = obj.optString("ea_id", ""),
-        contactHandle = obj.optString("contact_handle", "").takeIf { it.isNotBlank() && it != "null" },
+        contactHandle = obj.optNullableString("contact_handle"),
         createdAt = SupabaseClientManager.parseIsoTimestampMillis(obj.optString("created_at")),
         updatedAt = SupabaseClientManager.parseIsoTimestampMillis(obj.optString("updated_at"))
     )
@@ -84,10 +86,37 @@ class TmProClubsRepository {
         registrationStart = obj.optString("registration_start", ""),
         registrationEnd = obj.optString("registration_end", ""),
         maxTeams = obj.optLong("max_teams", 16L),
-        description = obj.optString("description", "").takeIf { it.isNotBlank() && it != "null" },
+        description = obj.optNullableString("description"),
         visibility = obj.optString("visibility", "PUBLIC"),
         createdBy = obj.optString("created_by", ""),
         createdAt = SupabaseClientManager.parseIsoTimestampMillis(obj.optString("created_at")),
+        updatedAt = SupabaseClientManager.parseIsoTimestampMillis(obj.optString("updated_at")),
+        eventType = obj.optNullableString("event_type") ?: EventType.LEAGUE.name,
+        customTypeLabel = obj.optNullableString("custom_type_label"),
+        coverImageUrl = obj.optNullableString("cover_image_url"),
+        coverImagePath = obj.optNullableString("cover_image_path"),
+        featuredOnHome = obj.optBoolean("featured_on_home", false),
+        displayOrder = obj.optInt("display_order", 0),
+        registrationEnabled = obj.optBoolean("registration_enabled", true),
+        formatLabel = obj.optNullableString("format_label"),
+        platformRequirement = obj.optNullableString("platform_requirement") ?: PlatformType.CROSSPLAY.name,
+        minPlayers = obj.optInt("min_players", 5),
+        maxPlayers = obj.optInt("max_players", 23),
+        entryInfo = obj.optNullableString("entry_info"),
+        prizeInfo = obj.optNullableString("prize_info"),
+        rulesSummary = obj.optNullableString("rules_summary")
+    )
+
+    private fun parsePlatformHomeConfig(obj: JSONObject): PlatformHomeConfig = PlatformHomeConfig(
+        id = obj.optString("id", "homepage"),
+        heroTitle = obj.optNullableString("hero_title") ?: "پلتفرم رسمی TMPROCLUBS",
+        heroSubtitle = obj.optNullableString("hero_subtitle")
+            ?: "مرکز رسمی مدیریت لیگ‌ها، جام‌ها، تورنمنت‌ها و رقابت‌های باشگاهی پروکلابز",
+        bannerNotice = obj.optNullableString("banner_notice"),
+        showStatsStrip = obj.optBoolean("show_stats_strip", true),
+        showUpcomingMatches = obj.optBoolean("show_upcoming_matches", true),
+        showNewsSection = obj.optBoolean("show_news_section", true),
+        featuredEventId = obj.optNullableString("featured_event_id"),
         updatedAt = SupabaseClientManager.parseIsoTimestampMillis(obj.optString("updated_at"))
     )
 
@@ -110,13 +139,13 @@ class TmProClubsRepository {
         name = obj.optString("name", ""),
         shortTag = obj.optString("short_tag", ""),
         normalizedName = obj.optString("normalized_name", ""),
-        logoBase64 = obj.optString("logo_base64", "").takeIf { it.isNotBlank() && it != "null" },
-        accentColorHex = obj.optString("accent_color_hex", "#1D6BFF"),
-        clubBio = obj.optString("club_bio", "").takeIf { it.isNotBlank() && it != "null" },
+        logoBase64 = obj.optNullableString("logo_base64"),
+        accentColorHex = obj.optString("accent_color_hex", "#2563EB"),
+        clubBio = obj.optNullableString("club_bio"),
         platform = obj.optString("platform", PlatformType.CROSSPLAY.name),
         status = obj.optString("status", TeamStatus.PENDING.name),
-        reviewNote = obj.optString("review_note", "").takeIf { it.isNotBlank() && it != "null" },
-        groupId = obj.optString("group_id", "").takeIf { it.isNotBlank() && it != "null" },
+        reviewNote = obj.optNullableString("review_note"),
+        groupId = obj.optNullableString("group_id"),
         playerCount = obj.optLong("player_count", 0L),
         visibility = obj.optString("visibility", "PUBLIC"),
         createdAt = SupabaseClientManager.parseIsoTimestampMillis(obj.optString("created_at")),
@@ -154,8 +183,8 @@ class TmProClubsRepository {
         status = obj.optString("status", MatchStatus.SCHEDULED.name),
         homeScore = obj.optLong("home_score", 0L),
         awayScore = obj.optLong("away_score", 0L),
-        confirmedBy = obj.optString("confirmed_by", "").takeIf { it.isNotBlank() && it != "null" },
-        notes = obj.optString("notes", "").takeIf { it.isNotBlank() && it != "null" },
+        confirmedBy = obj.optNullableString("confirmed_by"),
+        notes = obj.optNullableString("notes"),
         visibility = obj.optString("visibility", "PUBLIC"),
         createdAt = SupabaseClientManager.parseIsoTimestampMillis(obj.optString("created_at")),
         updatedAt = SupabaseClientManager.parseIsoTimestampMillis(obj.optString("updated_at"))
@@ -174,7 +203,7 @@ class TmProClubsRepository {
         newStatus = obj.optString("new_status", MatchStatus.COMPLETED.name),
         changedByUid = obj.optString("changed_by_uid", ""),
         changedByEmail = obj.optString("changed_by_email", ""),
-        reason = obj.optString("reason", "").takeIf { it.isNotBlank() && it != "null" },
+        reason = obj.optNullableString("reason"),
         createdAt = SupabaseClientManager.parseIsoTimestampMillis(obj.optString("created_at"))
     )
 
@@ -183,9 +212,9 @@ class TmProClubsRepository {
         title = obj.optString("title", ""),
         description = obj.optString("description", ""),
         category = obj.optString("category", AnnouncementCategory.GENERAL.name),
-        imageBase64 = obj.optString("image_base64", "").takeIf { it.isNotBlank() && it != "null" },
+        imageBase64 = obj.optNullableString("image_base64"),
         pinned = obj.optBoolean("pinned", false),
-        seasonId = obj.optString("season_id", "").takeIf { it.isNotBlank() && it != "null" },
+        seasonId = obj.optNullableString("season_id"),
         authorId = obj.optString("author_id", ""),
         authorName = obj.optString("author_name", ""),
         visibility = obj.optString("visibility", "PUBLIC"),
@@ -198,7 +227,7 @@ class TmProClubsRepository {
         title = obj.optString("title", ""),
         body = obj.optString("body", ""),
         type = obj.optString("type", NotificationType.ANNOUNCEMENT.name),
-        relatedId = obj.optString("related_id", "").takeIf { it.isNotBlank() && it != "null" },
+        relatedId = obj.optNullableString("related_id"),
         seen = obj.optBoolean("seen", false),
         createdAt = SupabaseClientManager.parseIsoTimestampMillis(obj.optString("created_at"))
     )
@@ -218,6 +247,26 @@ class TmProClubsRepository {
     fun observeSeasons(uid: String): Flow<UiState<List<Season>>> = pollSupabaseFlow {
         SupabaseClientManager.selectRows("seasons", mapOf("order" to "created_at.desc"))
             .mapObjects(::parseSeason)
+            .sortedWith(
+                compareByDescending<Season> { it.featuredOnHome }
+                    .thenBy { it.displayOrder }
+                    .thenByDescending { it.createdAt ?: 0L }
+            )
+    }
+
+    fun observePlatformHomeConfig(): Flow<UiState<PlatformHomeConfig>> = pollSupabaseFlow {
+        try {
+            val arr = SupabaseClientManager.selectRows("platform_settings", mapOf("id" to "eq.homepage", "limit" to "1"))
+            if (arr.length() > 0) parsePlatformHomeConfig(arr.getJSONObject(0))
+            else PlatformHomeConfig()
+        } catch (e: SupabaseApiException) {
+            val lower = (e.message + " " + e.rawBody).lowercase()
+            if ("42p01" in lower || "pgrst205" in lower || "does not exist" in lower || "could not find the table" in lower) {
+                PlatformHomeConfig()
+            } else {
+                throw e
+            }
+        }
     }
 
     fun observeGroups(uid: String): Flow<UiState<List<LeagueGroup>>> = pollSupabaseFlow {
@@ -356,7 +405,7 @@ class TmProClubsRepository {
             val cleanBio = clubBio?.trim()?.takeIf { it.isNotEmpty() }
             val cleanLogo = logoBase64?.takeIf { it.isNotBlank() }
 
-            require(seasonId.isNotBlank()) { "لطفاً فصل مورد نظر را انتخاب کنید." }
+            require(seasonId.isNotBlank()) { "لطفاً رویداد مورد نظر را انتخاب کنید." }
             require(cleanName.length in 2..50) { "نام تیم باید بین ۲ تا ۵۰ کاراکتر باشد." }
             require(cleanTag.length in 2..5) { "کد اختصاری تیم باید بین ۲ تا ۵ حرف باشد." }
 
