@@ -94,6 +94,27 @@ object SupabaseClientManager {
 
     fun getSupabaseSqlEditorUrl(): String = SupabaseConfig.sqlEditorUrl()
 
+    /**
+     * Returns a valid JWT for the `Authorization: Bearer <token>` header, or null if the
+     * active key is a modern Supabase publishable key (`sb_publishable_...`) and no user is logged in.
+     * Supabase API Gateway authenticates publishable keys via the `apikey` header.
+     */
+    private fun bearerJwtOrNull(anonKey: String): String? {
+        val userJwt = _currentUser.value?.accessToken?.trim().orEmpty()
+        if (userJwt.isNotBlank()) return userJwt
+        val cleanKey = anonKey.trim()
+        return if (cleanKey.startsWith("eyJ")) cleanKey else null
+    }
+
+    private fun Request.Builder.addSupabaseAuthHeaders(anonKey: String, explicitToken: String? = null): Request.Builder {
+        addHeader("apikey", anonKey)
+        val bearer = explicitToken?.takeIf { it.startsWith("eyJ") } ?: bearerJwtOrNull(anonKey)
+        if (!bearer.isNullOrBlank()) {
+            addHeader("Authorization", "Bearer $bearer")
+        }
+        return this
+    }
+
     suspend fun checkAllTablesHealth(): List<TableHealthItem> = withContext(Dispatchers.IO) {
         val tables = listOf(
             "seasons" to "رویدادها و رقابت‌ها (seasons)",
@@ -119,13 +140,11 @@ object SupabaseClientManager {
             )
         }
         val (baseUrl, anonKey) = requireConfig()
-        val token = _currentUser.value?.accessToken?.takeIf { it.isNotBlank() } ?: anonKey
         val tableResults = tables.map { (tbl, label) ->
             try {
                 val req = Request.Builder()
                     .url("$baseUrl/rest/v1/$tbl?select=*&limit=1")
-                    .addHeader("apikey", anonKey)
-                    .addHeader("Authorization", "Bearer $token")
+                    .addSupabaseAuthHeaders(anonKey)
                     .get()
                     .build()
                 httpClient.newCall(req).execute().use { resp ->
@@ -159,8 +178,7 @@ object SupabaseClientManager {
             }.toString()
             val req = Request.Builder()
                 .url("$baseUrl/storage/v1/object/list/${SupabaseConfig.EVENT_COVERS_BUCKET}")
-                .addHeader("apikey", anonKey)
-                .addHeader("Authorization", "Bearer $token")
+                .addSupabaseAuthHeaders(anonKey)
                 .addHeader("Content-Type", "application/json")
                 .post(listPayload.toRequestBody(jsonMediaType))
                 .build()
@@ -519,11 +537,10 @@ object SupabaseClientManager {
         val objectPath = "events/${safeHint}_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}.jpg"
         val uploadUrl = "$baseUrl/storage/v1/object/${SupabaseConfig.EVENT_COVERS_BUCKET}/$objectPath"
 
-        fun executeUpload(token: String) {
+        fun executeUpload(token: String?) {
             val req = Request.Builder()
                 .url(uploadUrl)
-                .addHeader("apikey", anonKey)
-                .addHeader("Authorization", "Bearer $token")
+                .addSupabaseAuthHeaders(anonKey, token)
                 .addHeader("Content-Type", "image/jpeg")
                 .addHeader("x-upsert", "true")
                 .post(imageBytes.toRequestBody(jpegMediaType))
@@ -536,13 +553,13 @@ object SupabaseClientManager {
             }
         }
 
-        val initialToken = _currentUser.value?.accessToken?.takeIf { it.isNotBlank() } ?: anonKey
+        val initialToken = bearerJwtOrNull(anonKey)
         try {
             executeUpload(initialToken)
         } catch (e: SupabaseApiException) {
             val lower = (e.message + " " + e.rawBody).lowercase()
             if (e.statusCode == 401 && ("jwt expired" in lower || "expired" in lower) && refreshAccessTokenIfNeeded()) {
-                val freshToken = _currentUser.value?.accessToken?.takeIf { it.isNotBlank() } ?: anonKey
+                val freshToken = bearerJwtOrNull(anonKey)
                 executeUpload(freshToken)
             } else {
                 throw e
@@ -559,11 +576,10 @@ object SupabaseClientManager {
         val (baseUrl, anonKey) = requireConfig()
         val deleteUrl = "$baseUrl/storage/v1/object/${SupabaseConfig.EVENT_COVERS_BUCKET}/$cleanPath"
 
-        fun runDelete(token: String) {
+        fun runDelete(token: String?) {
             val req = Request.Builder()
                 .url(deleteUrl)
-                .addHeader("apikey", anonKey)
-                .addHeader("Authorization", "Bearer $token")
+                .addSupabaseAuthHeaders(anonKey, token)
                 .delete()
                 .build()
             httpClient.newCall(req).execute().use { resp ->
@@ -574,13 +590,13 @@ object SupabaseClientManager {
             }
         }
 
-        val initialToken = _currentUser.value?.accessToken?.takeIf { it.isNotBlank() } ?: anonKey
+        val initialToken = bearerJwtOrNull(anonKey)
         try {
             runDelete(initialToken)
         } catch (e: SupabaseApiException) {
             val lower = (e.message + " " + e.rawBody).lowercase()
             if (e.statusCode == 401 && ("jwt expired" in lower || "expired" in lower) && refreshAccessTokenIfNeeded()) {
-                val freshToken = _currentUser.value?.accessToken?.takeIf { it.isNotBlank() } ?: anonKey
+                val freshToken = bearerJwtOrNull(anonKey)
                 runDelete(freshToken)
             }
         } catch (_: Exception) {
@@ -590,15 +606,15 @@ object SupabaseClientManager {
 
     // --- POSTGREST TABLE REST API (/rest/v1) ---
 
-    private suspend fun executeAuthorizedArrayCall(buildRequest: (token: String) -> Request): JSONArray {
+    private suspend fun executeAuthorizedArrayCall(buildRequest: (token: String?) -> Request): JSONArray {
         val anonKey = getConfiguredAnonKey()
-        val initialToken = _currentUser.value?.accessToken?.takeIf { it.isNotBlank() } ?: anonKey
+        val initialToken = bearerJwtOrNull(anonKey)
         try {
             return executeJsonArrayRequest(buildRequest(initialToken))
         } catch (e: SupabaseApiException) {
             val lower = (e.message + " " + e.rawBody).lowercase()
             if (e.statusCode == 401 && ("jwt expired" in lower || "expired" in lower) && refreshAccessTokenIfNeeded()) {
-                val freshToken = _currentUser.value?.accessToken?.takeIf { it.isNotBlank() } ?: anonKey
+                val freshToken = bearerJwtOrNull(anonKey)
                 return executeJsonArrayRequest(buildRequest(freshToken))
             }
             throw e
@@ -618,8 +634,7 @@ object SupabaseClientManager {
         executeAuthorizedArrayCall { token ->
             Request.Builder()
                 .url(builtUrl)
-                .addHeader("apikey", anonKey)
-                .addHeader("Authorization", "Bearer $token")
+                .addSupabaseAuthHeaders(anonKey, token)
                 .get()
                 .build()
         }
@@ -637,8 +652,7 @@ object SupabaseClientManager {
         val res = executeAuthorizedArrayCall { token ->
             Request.Builder()
                 .url("$baseUrl/rest/v1/$table")
-                .addHeader("apikey", anonKey)
-                .addHeader("Authorization", "Bearer $token")
+                .addSupabaseAuthHeaders(anonKey, token)
                 .addHeader("Content-Type", "application/json")
                 .addHeader("Prefer", prefer)
                 .post(bodyStr.toRequestBody(jsonMediaType))
@@ -658,8 +672,7 @@ object SupabaseClientManager {
         val res = executeAuthorizedArrayCall { token ->
             Request.Builder()
                 .url("$baseUrl/rest/v1/$table")
-                .addHeader("apikey", anonKey)
-                .addHeader("Authorization", "Bearer $token")
+                .addSupabaseAuthHeaders(anonKey, token)
                 .addHeader("Content-Type", "application/json")
                 .addHeader("Prefer", "return=representation")
                 .post(bodyStr.toRequestBody(jsonMediaType))
@@ -683,8 +696,7 @@ object SupabaseClientManager {
         val res = executeAuthorizedArrayCall { token ->
             Request.Builder()
                 .url(builtUrl)
-                .addHeader("apikey", anonKey)
-                .addHeader("Authorization", "Bearer $token")
+                .addSupabaseAuthHeaders(anonKey, token)
                 .addHeader("Content-Type", "application/json")
                 .addHeader("Prefer", "return=representation")
                 .patch(bodyStr.toRequestBody(jsonMediaType))
@@ -703,11 +715,10 @@ object SupabaseClientManager {
         filters.forEach { (k, v) -> urlBuilder.addQueryParameter(k, v) }
         val builtUrl = urlBuilder.build()
 
-        suspend fun runDelete(token: String) {
+        suspend fun runDelete(token: String?) {
             val req = Request.Builder()
                 .url(builtUrl)
-                .addHeader("apikey", anonKey)
-                .addHeader("Authorization", "Bearer $token")
+                .addSupabaseAuthHeaders(anonKey, token)
                 .delete()
                 .build()
             httpClient.newCall(req).execute().use { resp ->
@@ -718,13 +729,13 @@ object SupabaseClientManager {
             }
         }
 
-        val initialToken = _currentUser.value?.accessToken?.takeIf { it.isNotBlank() } ?: anonKey
+        val initialToken = bearerJwtOrNull(anonKey)
         try {
             runDelete(initialToken)
         } catch (e: SupabaseApiException) {
             val lower = (e.message + " " + e.rawBody).lowercase()
             if (e.statusCode == 401 && ("jwt expired" in lower || "expired" in lower) && refreshAccessTokenIfNeeded()) {
-                val freshToken = _currentUser.value?.accessToken?.takeIf { it.isNotBlank() } ?: anonKey
+                val freshToken = bearerJwtOrNull(anonKey)
                 runDelete(freshToken)
             } else {
                 throw e

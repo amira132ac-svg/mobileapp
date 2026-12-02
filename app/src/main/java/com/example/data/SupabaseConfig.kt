@@ -4,15 +4,24 @@ import com.example.BuildConfig
 
 /**
  * Centralized Supabase client configuration for TMPROCLUBS.
- * Reads public project URL and publishable/anon key injected from .env via Secrets Gradle Plugin.
+ * Reads the official public project URL and publishable key from BuildConfig (with direct project defaults).
  * Never store or expose a Supabase service_role key inside the Android client.
  */
 object SupabaseConfig {
     const val EVENT_COVERS_BUCKET: String = "event-covers"
 
-    fun projectUrl(): String = sanitizeUrl(BuildConfig.SUPABASE_URL)
+    private const val DEFAULT_PROJECT_URL: String = "https://zskjbsgtwihzzhrburxl.supabase.co"
+    private const val DEFAULT_PUBLISHABLE_KEY: String = "sb_publishable_eQG6lFCVxDLxVxsZBtcWxA_2giBLT-j"
 
-    fun anonKey(): String = sanitizeAnonKey(BuildConfig.SUPABASE_ANON_KEY)
+    fun projectUrl(): String {
+        val fromBuildConfig = sanitizeUrl(BuildConfig.SUPABASE_URL)
+        return fromBuildConfig.ifBlank { DEFAULT_PROJECT_URL }
+    }
+
+    fun anonKey(): String {
+        val fromBuildConfig = sanitizeAnonKey(BuildConfig.SUPABASE_ANON_KEY)
+        return fromBuildConfig.ifBlank { DEFAULT_PUBLISHABLE_KEY }
+    }
 
     fun isConfigured(): Boolean = projectUrl().isNotBlank() && anonKey().isNotBlank()
 
