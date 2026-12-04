@@ -4,6 +4,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -11,12 +14,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -82,25 +87,65 @@ fun CosmicCard(
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(18.dp)
+    val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
+    val isPressed by interactionSource.collectIsPressedAsState()
+
+    val targetScale = when {
+        isPressed -> 0.978f
+        isHovered && onClick != null -> 1.015f
+        isHovered -> 1.006f
+        else -> 1f
+    }
+    val animatedScale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = targetScale,
+        animationSpec = androidx.compose.animation.core.spring(
+            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+            stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow
+        ),
+        label = "cosmic_card_scale"
+    )
+    val animatedBorderColor by androidx.compose.animation.animateColorAsState(
+        targetValue = when {
+            isPressed -> InfinityCyan
+            isHovered -> if (accentBorder == CosmicBorder) InfinityCyan.copy(alpha = 0.65f) else accentBorder.copy(alpha = 0.95f)
+            else -> accentBorder
+        },
+        label = "cosmic_card_border"
+    )
+    val animatedContainerColor by androidx.compose.animation.animateColorAsState(
+        targetValue = if (isHovered || isPressed) CosmicSurfaceHigh else CosmicSurface,
+        label = "cosmic_card_bg"
+    )
+
+    val cardModifier = modifier
+        .graphicsLayer {
+            scaleX = animatedScale
+            scaleY = animatedScale
+        }
+        .hoverable(interactionSource = interactionSource)
+
     if (onClick != null) {
         Surface(
             onClick = onClick,
-            modifier = modifier,
+            interactionSource = interactionSource,
+            modifier = cardModifier,
             shape = shape,
-            color = CosmicSurface,
-            border = BorderStroke(1.dp, accentBorder),
-            tonalElevation = 1.dp
+            color = animatedContainerColor,
+            border = BorderStroke(if (isHovered || isPressed) 1.4.dp else 1.dp, animatedBorderColor),
+            tonalElevation = if (isHovered) 4.dp else 1.dp,
+            shadowElevation = if (isHovered) 6.dp else 0.dp
         ) {
             Column(modifier = Modifier.padding(16.dp), content = content)
         }
     } else {
         Surface(
-            modifier = modifier,
+            modifier = cardModifier,
             shape = shape,
-            color = CosmicSurface,
-            border = BorderStroke(1.dp, accentBorder),
-            tonalElevation = 1.dp
+            color = animatedContainerColor,
+            border = BorderStroke(if (isHovered) 1.3.dp else 1.dp, animatedBorderColor),
+            tonalElevation = if (isHovered) 3.dp else 1.dp
         ) {
             Column(modifier = Modifier.padding(16.dp), content = content)
         }

@@ -1,5 +1,11 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -36,12 +42,19 @@ fun TeamsScreen(
     joinRequests: List<TeamJoinRequest>,
     playerContracts: List<PlayerContract>,
     clubMessages: List<ClubMessage>,
+    playerAccountsDirectory: List<PlayerAccountDirectoryItem> = emptyList(),
     isBusy: Boolean,
     initialTab: Int = 0,
     onOpenRegisterTeam: () -> Unit,
     onEditTeam: (Team) -> Unit,
     onDeleteTeam: (Team) -> Unit,
     onTeamClick: (Team) -> Unit,
+    onUpdateTeamRecruitment: (
+        team: Team,
+        isRecruiting: Boolean,
+        recruitingPositions: List<PlayerPosition>,
+        recruitingNote: String?
+    ) -> Unit = { _, _, _, _ -> },
     onSubmitJoinRequest: (team: Team, preferredPosition: PlayerPosition, note: String?) -> Unit,
     onRespondToJoinRequest: (request: TeamJoinRequest, team: Team, approve: Boolean, existingTeamPlayers: List<Player>) -> Unit,
     onSendContractOffer: (
@@ -66,6 +79,8 @@ fun TeamsScreen(
 ) {
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) } // 0 = Active Teams Directory, 1 = Team Manager Panel
     var searchQuery by remember { mutableStateOf("") }
+    var onlyRecruitingTeams by remember { mutableStateOf(false) }
+    var filterRecruitingPosition by remember { mutableStateOf<PlayerPosition?>(null) }
 
     // Role-based access check: ONLY teams where managerId == currentUserId belong to this manager
     val ownedTeams = remember(myTeams, currentUserId) {
@@ -99,12 +114,21 @@ fun TeamsScreen(
         joinRequests.filter { it.playerUserId == currentUserId }.associateBy { it.teamId }
     }
 
-    val filteredApproved = remember(approvedTeams, searchQuery) {
-        if (searchQuery.isBlank()) approvedTeams
-        else approvedTeams.filter {
-            it.name.contains(searchQuery, ignoreCase = true) ||
-                it.shortTag.contains(searchQuery, ignoreCase = true) ||
-                it.managerName.contains(searchQuery, ignoreCase = true)
+    val recruitingTeamsCount = remember(approvedTeams) {
+        approvedTeams.count { it.isRecruiting }
+    }
+
+    val filteredApproved = remember(approvedTeams, searchQuery, onlyRecruitingTeams, filterRecruitingPosition) {
+        approvedTeams.filter { team ->
+            val matchesQuery = searchQuery.isBlank() ||
+                team.name.contains(searchQuery, ignoreCase = true) ||
+                team.shortTag.contains(searchQuery, ignoreCase = true) ||
+                team.managerName.contains(searchQuery, ignoreCase = true) ||
+                (team.recruitingNote?.contains(searchQuery, ignoreCase = true) == true)
+            val matchesRecruiting = !onlyRecruitingTeams || team.isRecruiting
+            val matchesPos = filterRecruitingPosition == null ||
+                (team.isRecruiting && (team.recruitingPositions.isEmpty() || filterRecruitingPosition in team.recruitingPositions))
+            matchesQuery && matchesRecruiting && matchesPos
         }
     }
 
@@ -186,18 +210,99 @@ fun TeamsScreen(
             }
 
             if (selectedTab == 0) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text("جستجوی نام تیم، کد اختصاری یا مدیر...") },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = "جستجو") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                        .testTag("teams_search_input")
-                )
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("جستجوی نام تیم، کد اختصاری، مدیر یا شرایط جذب...") },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = "جستجو") },
+                        trailingIcon = if (searchQuery.isNotEmpty()) {
+                            {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "پاک کردن")
+                                }
+                            }
+                        } else null,
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("teams_search_input")
+                    )
+
+                    // Recruiting Teams Filter Row
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilterChip(
+                            selected = !onlyRecruitingTeams && filterRecruitingPosition == null,
+                            onClick = {
+                                onlyRecruitingTeams = false
+                                filterRecruitingPosition = null
+                            },
+                            label = { Text("همه تیم‌ها (${approvedTeams.size.toFa()})") },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            modifier = Modifier.testTag("filter_all_teams_chip")
+                        )
+                        FilterChip(
+                            selected = onlyRecruitingTeams,
+                            onClick = {
+                                onlyRecruitingTeams = !onlyRecruitingTeams
+                                if (!onlyRecruitingTeams) filterRecruitingPosition = null
+                            },
+                            label = {
+                                Text(
+                                    text = "تیم‌های نیازمند بازیکن (${recruitingTeamsCount.toFa()})",
+                                    fontWeight = if (onlyRecruitingTeams) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.PersonSearch,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = PitchEmerald.copy(alpha = 0.24f),
+                                selectedLabelColor = PitchEmerald,
+                                selectedLeadingIconColor = PitchEmerald
+                            ),
+                            modifier = Modifier.testTag("filter_recruiting_teams_chip")
+                        )
+
+                        PlayerPosition.entries.forEach { pos ->
+                            val isPosSelected = filterRecruitingPosition == pos
+                            FilterChip(
+                                selected = isPosSelected,
+                                onClick = {
+                                    if (isPosSelected) {
+                                        filterRecruitingPosition = null
+                                    } else {
+                                        onlyRecruitingTeams = true
+                                        filterRecruitingPosition = pos
+                                    }
+                                },
+                                label = { Text("نیاز به ${pos.shortCode}") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = positionColor(pos).copy(alpha = 0.24f),
+                                    selectedLabelColor = positionColor(pos)
+                                )
+                            )
+                        }
+                    }
+                }
             }
 
             LazyColumn(
@@ -334,6 +439,17 @@ fun TeamsScreen(
                                 onRequestJoin = {},
                                 onMessageManager = {},
                                 onOpenManagerPanel = {}
+                            )
+                        }
+
+                        // Manager Recruitment Toggle & Position Needs Card
+                        item {
+                            ManagerRecruitmentControlCard(
+                                team = managedTeam,
+                                isBusy = isBusy,
+                                onSaveRecruitment = { isRecruiting, positions, note ->
+                                    onUpdateTeamRecruitment(managedTeam, isRecruiting, positions, note)
+                                }
                             )
                         }
 
@@ -848,6 +964,7 @@ fun TeamsScreen(
             val prefill = contractPrefillPlayer
             SendContractFormDialog(
                 team = managerTeam,
+                availablePlayerAccounts = playerAccountsDirectory,
                 initialPlayerUserId = prefill?.playerUserId.orEmpty(),
                 initialPlayerName = prefill?.playerName.orEmpty(),
                 initialPlayerGamertag = prefill?.playerGamertag.orEmpty(),
@@ -942,6 +1059,155 @@ private fun ManagerSubTabChip(
 }
 
 @Composable
+private fun ManagerRecruitmentControlCard(
+    team: Team,
+    isBusy: Boolean,
+    onSaveRecruitment: (isRecruiting: Boolean, positions: List<PlayerPosition>, note: String?) -> Unit
+) {
+    var isRecruiting by remember(team.id, team.isRecruiting) { mutableStateOf(team.isRecruiting) }
+    var selectedPositions by remember(team.id, team.recruitingPositions) {
+        mutableStateOf(team.recruitingPositions.toSet())
+    }
+    var recruitingNote by remember(team.id, team.recruitingNote) {
+        mutableStateOf(team.recruitingNote.orEmpty())
+    }
+    val hasChanges = isRecruiting != team.isRecruiting ||
+        selectedPositions != team.recruitingPositions.toSet() ||
+        recruitingNote.trim() != team.recruitingNote.orEmpty().trim()
+
+    CosmicCard(
+        accentBorder = if (isRecruiting) PitchEmerald.copy(alpha = 0.65f) else CosmicBorder
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PersonSearch,
+                        contentDescription = null,
+                        tint = if (isRecruiting) PitchEmerald else TextMuted,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Column {
+                        Text(
+                            text = "اعلام نیاز به بازیکن (جذب بازیکن جدید)",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (isRecruiting) {
+                                "فعال: بازیکنان در جستجوی تیم‌ها می‌توانند به شما پیام بدهند و درخواست عضویت بفرستند"
+                            } else {
+                                "غیرفعال: فقط تیم‌هایی که این گزینه را فعال کنند در لیست جذب بازیکن پیام دریافت می‌کنند"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isRecruiting) PitchEmerald else TextSecondary
+                        )
+                    }
+                }
+                Switch(
+                    checked = isRecruiting,
+                    onCheckedChange = { enabled ->
+                        isRecruiting = enabled
+                        onSaveRecruitment(
+                            enabled,
+                            selectedPositions.toList(),
+                            recruitingNote.trim().takeIf { it.isNotEmpty() }
+                        )
+                    },
+                    enabled = !isBusy,
+                    modifier = Modifier.testTag("manager_recruiting_switch")
+                )
+            }
+
+            AnimatedVisibility(
+                visible = isRecruiting,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    HorizontalDivider(color = CosmicBorder.copy(alpha = 0.6f))
+                    Text(
+                        text = "پست‌های مورد نیاز تیم:",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextSecondary
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        PlayerPosition.entries.forEach { pos ->
+                            val selected = pos in selectedPositions
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    selectedPositions = if (selected) selectedPositions - pos else selectedPositions + pos
+                                },
+                                label = { Text("${pos.labelFa} (${pos.shortCode})") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = positionColor(pos).copy(alpha = 0.24f),
+                                    selectedLabelColor = positionColor(pos)
+                                )
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = recruitingNote,
+                        onValueChange = { if (it.length <= 160) recruitingNote = it },
+                        label = { Text("توضیحات جذب بازیکن (ساعت تمرین، شرایط تست و...)") },
+                        placeholder = { Text("مثلاً: نیازمند دروازه‌بان و مدافع آنلاین هر شب ساعت ۲۲ تا ۲۴") },
+                        singleLine = false,
+                        maxLines = 2,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("manager_recruiting_note_input")
+                    )
+
+                    if (hasChanges) {
+                        Button(
+                            onClick = {
+                                onSaveRecruitment(
+                                    isRecruiting,
+                                    selectedPositions.toList(),
+                                    recruitingNote.trim().takeIf { it.isNotEmpty() }
+                                )
+                            },
+                            enabled = !isBusy,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = PitchEmerald, contentColor = Color.Black),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("save_recruitment_settings_btn")
+                        ) {
+                            Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("ذخیره شرایط جذب بازیکن", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun TeamCardItem(
     team: Team,
     seasonName: String,
@@ -959,7 +1225,10 @@ private fun TeamCardItem(
 ) {
     CosmicCard(
         onClick = onClick,
-        accentBorder = teamStatusColor(team.statusEnum).copy(alpha = 0.5f)
+        accentBorder = when {
+            team.isRecruiting && !isManagerView -> PitchEmerald.copy(alpha = 0.65f)
+            else -> teamStatusColor(team.statusEnum).copy(alpha = 0.5f)
+        }
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1015,21 +1284,79 @@ private fun TeamCardItem(
                     }
                 }
             }
-            if (myJoinRequest != null && !isManagerView) {
-                val reqColor = when (myJoinRequest.statusEnum) {
-                    JoinRequestStatus.PENDING -> WarningAmber
-                    JoinRequestStatus.APPROVED -> PitchEmerald
-                    JoinRequestStatus.REJECTED -> AlertCrimson
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (myJoinRequest != null && !isManagerView) {
+                    val reqColor = when (myJoinRequest.statusEnum) {
+                        JoinRequestStatus.PENDING -> WarningAmber
+                        JoinRequestStatus.APPROVED -> PitchEmerald
+                        JoinRequestStatus.REJECTED -> AlertCrimson
+                    }
+                    StatusBadge(
+                        text = myJoinRequest.statusEnum.labelFa,
+                        color = reqColor
+                    )
+                } else {
+                    StatusBadge(
+                        text = team.statusEnum.labelFa,
+                        color = teamStatusColor(team.statusEnum)
+                    )
                 }
+
                 StatusBadge(
-                    text = myJoinRequest.statusEnum.labelFa,
-                    color = reqColor
+                    text = if (team.isRecruiting) "نیازمند بازیکن" else "لیست تکمیل",
+                    color = if (team.isRecruiting) PitchEmerald else TextMuted,
+                    icon = if (team.isRecruiting) Icons.Rounded.PersonSearch else Icons.Rounded.LockPerson
                 )
-            } else {
-                StatusBadge(
-                    text = team.statusEnum.labelFa,
-                    color = teamStatusColor(team.statusEnum)
-                )
+            }
+        }
+
+        // Recruitment Positions & Note Strip when team is actively looking for players
+        if (team.isRecruiting) {
+            Spacer(Modifier.height(8.dp))
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = PitchEmerald.copy(alpha = 0.11f),
+                border = BorderStroke(1.dp, PitchEmerald.copy(alpha = 0.4f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Campaign,
+                            contentDescription = null,
+                            tint = PitchEmerald,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (team.recruitingPositions.isNotEmpty()) {
+                                "پست‌های مورد نیاز: " + team.recruitingPositions.joinToString(" ، ") { "${it.labelFa} (${it.shortCode})" }
+                            } else {
+                                "پذیرش بازیکن در تمام پست‌ها فعال است"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = PitchEmerald,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (!team.recruitingNote.isNullOrBlank()) {
+                        Text(
+                            text = team.recruitingNote,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
         }
 
@@ -1099,7 +1426,8 @@ private fun TeamCardItem(
         } else {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 OutlinedButton(
                     onClick = onClick,
@@ -1111,35 +1439,64 @@ private fun TeamCardItem(
                     Text("پروفایل تیم", style = MaterialTheme.typography.labelMedium)
                 }
                 if (!isOwnTeam) {
-                    OutlinedButton(
-                        onClick = onMessageManager,
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = InfinityCyan),
-                        border = BorderStroke(1.dp, InfinityCyan.copy(alpha = 0.5f)),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Rounded.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("پیام به مدیر", style = MaterialTheme.typography.labelMedium)
-                    }
-                    Button(
-                        onClick = onRequestJoin,
-                        enabled = myJoinRequest == null || myJoinRequest.statusEnum == JoinRequestStatus.REJECTED,
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = PitchEmerald, contentColor = Color.Black),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = when (myJoinRequest?.statusEnum) {
-                                JoinRequestStatus.PENDING -> "در انتظار"
-                                JoinRequestStatus.APPROVED -> "عضو شدید"
-                                else -> "درخواست عضویت"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold
-                        )
+                    // Only teams that have requested players (isRecruiting == true) allow messaging and join requests
+                    if (team.isRecruiting || myJoinRequest != null) {
+                        OutlinedButton(
+                            onClick = onMessageManager,
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = InfinityCyan),
+                            border = BorderStroke(1.dp, InfinityCyan.copy(alpha = 0.5f)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("پیام به مدیر", style = MaterialTheme.typography.labelMedium)
+                        }
+                        Button(
+                            onClick = onRequestJoin,
+                            enabled = team.isRecruiting && (myJoinRequest == null || myJoinRequest.statusEnum == JoinRequestStatus.REJECTED),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = PitchEmerald, contentColor = Color.Black),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = when (myJoinRequest?.statusEnum) {
+                                    JoinRequestStatus.PENDING -> "در انتظار"
+                                    JoinRequestStatus.APPROVED -> "عضو شدید"
+                                    else -> "درخواست عضویت"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = CosmicSurfaceHigh,
+                            border = BorderStroke(1.dp, CosmicBorder),
+                            modifier = Modifier.weight(1.3f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.LockPerson,
+                                    contentDescription = null,
+                                    tint = TextMuted,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "عدم درخواست جذب بازیکن",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextMuted
+                                )
+                            }
+                        }
                     }
                 } else {
                     Button(

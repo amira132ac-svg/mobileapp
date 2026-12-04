@@ -429,9 +429,10 @@ alter table public.platform_settings enable row level security;
 
 -- Drop & recreate RLS Policies cleanly
 drop policy if exists "Users view own profile or admin" on public.users;
+drop policy if exists "Users readable by authenticated" on public.users;
 drop policy if exists "Users insert own profile" on public.users;
 drop policy if exists "Users update own profile" on public.users;
-create policy "Users view own profile or admin" on public.users for select using (auth.uid() = user_id or public.is_admin());
+create policy "Users readable by authenticated" on public.users for select using (auth.uid() is not null);
 create policy "Users insert own profile" on public.users for insert with check (auth.uid() = user_id);
 create policy "Users update own profile" on public.users for update using (auth.uid() = user_id);
 

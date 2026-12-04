@@ -15,9 +15,36 @@ class TmProClubsRepository {
         private const val POLL_INTERVAL_MS = 10_000L
         const val HOME_CONFIG_SYSTEM_TITLE = "__TMPROCLUBS_HOME_CONFIG__"
         private const val PROFILE_META_PREFIX = "__TMP_META__:"
+        private const val RECRUIT_META_PREFIX = "__TMP_RECRUIT__:"
         private const val CLUB_CARRIER_ROLE_JOIN_REQ = "__TMP_JOIN_REQ__"
         private const val CLUB_CARRIER_ROLE_CONTRACT = "__TMP_CONTRACT__"
         private const val CLUB_CARRIER_ROLE_MESSAGE = "__TMP_MSG__"
+
+        fun encodeClubBioWithRecruitment(
+            plainBio: String?,
+            isRecruiting: Boolean,
+            recruitingPositions: List<PlayerPosition>,
+            recruitingNote: String?
+        ): String {
+            val cleanPlain = plainBio
+                ?.lineSequence()
+                ?.filterNot { it.trim().startsWith(RECRUIT_META_PREFIX) }
+                ?.joinToString("\n")
+                ?.trim()
+                .orEmpty()
+
+            if (!isRecruiting && recruitingPositions.isEmpty() && recruitingNote.isNullOrBlank()) {
+                return cleanPlain
+            }
+
+            val metaObj = JSONObject().apply {
+                put("open", isRecruiting)
+                put("positions", JSONArray(recruitingPositions.map { it.name }))
+                put("note", recruitingNote?.trim().orEmpty())
+            }
+            val metaLine = RECRUIT_META_PREFIX + metaObj.toString()
+            return if (cleanPlain.isBlank()) metaLine else "$cleanPlain\n$metaLine"
+        }
 
         fun isSystemCarrierPlayerRow(role: String, visibility: String): Boolean {
             return visibility == "SYSTEM_CARRIER" ||
@@ -122,6 +149,19 @@ class TmProClubsRepository {
             queryParams = mapOf("user_id" to "eq.$uid", "limit" to "1")
         )
         if (arr.length() == 0) null else parseUserProfile(arr.getJSONObject(0))
+    }
+
+    fun observeRegisteredUserProfiles(currentUserId: String): Flow<UiState<List<UserProfile>>> = pollSupabaseQuery("users_directory") {
+        if (currentUserId.isBlank()) return@pollSupabaseQuery emptyList()
+        return@pollSupabaseQuery try {
+            val arr = SupabaseClientManager.selectRows(
+                table = "users",
+                queryParams = mapOf("order" to "updated_at.desc", "limit" to "200")
+            )
+            parseArray(arr, ::parseUserProfile)
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
 
     fun observeIsExplicitAdmin(uid: String): Flow<UiState<Boolean>> = pollSupabaseQuery("admin_$uid") {
@@ -1282,15 +1322,51 @@ class TmProClubsRepository {
             team.status
         }
 
+        val combinedBio = encodeClubBioWithRecruitment(
+            plainBio = newClubBio,
+            isRecruiting = team.isRecruiting,
+            recruitingPositions = team.recruitingPositions,
+            recruitingNote = team.recruitingNote
+        )
+
         val payload = JSONObject().apply {
             put("name", cleanName)
             put("short_tag", cleanTag)
             put("normalized_name", normalized)
             put("platform", newPlatform.name)
             put("accent_color_hex", newAccentColorHex)
-            put("club_bio", newClubBio?.trim() ?: "")
+            put("club_bio", combinedBio)
             put("logo_base64", newLogoBase64 ?: JSONObject.NULL)
             put("status", nextStatus)
+        }
+
+        SupabaseClientManager.updateRows(
+            table = "teams",
+            filters = mapOf("id" to "eq.${team.id}"),
+            payload = payload
+        )
+    }
+
+    suspend fun updateTeamRecruitmentStatus(
+        team: Team,
+        isRecruiting: Boolean,
+        recruitingPositions: List<PlayerPosition>,
+        recruitingNote: String?
+    ): Result<Unit> = runCatching {
+        val uid = currentUid() ?: error("ابتدا وارد حساب کاربری خود شوید.")
+        if (team.managerId != uid) {
+            error("فقط مدیر تیم «${team.name}» مجاز به تغییر وضعیت جذب بازیکن است.")
+        }
+
+        val combinedBio = encodeClubBioWithRecruitment(
+            plainBio = team.cleanClubBio,
+            isRecruiting = isRecruiting,
+            recruitingPositions = recruitingPositions,
+            recruitingNote = recruitingNote
+        )
+
+        val payload = JSONObject().apply {
+            put("club_bio", combinedBio)
         }
 
         SupabaseClientManager.updateRows(
@@ -1546,26 +1622,58 @@ class TmProClubsRepository {
         updatedAt = SupabaseClientManager.parseIsoTimestampMillis(o.optNullableString("updated_at"))
     )
 
-    private fun parseTeam(o: JSONObject): Team = Team(
-        id = o.optString("id"),
-        seasonId = o.optString("season_id"),
-        managerId = o.optString("manager_id"),
-        managerName = o.optString("manager_name"),
-        name = o.optString("name"),
-        shortTag = o.optString("short_tag"),
-        normalizedName = o.optString("normalized_name"),
-        logoBase64 = o.optNullableString("logo_base64"),
-        accentColorHex = o.optString("accent_color_hex", "#2563EB"),
-        clubBio = o.optNullableString("club_bio"),
-        platform = o.optString("platform", PlatformType.CROSSPLAY.name),
-        status = o.optString("status", TeamStatus.PENDING.name),
-        reviewNote = o.optNullableString("review_note"),
-        groupId = o.optNullableString("group_id"),
-        playerCount = o.optLong("player_count", 0L),
-        visibility = o.optString("visibility", "PUBLIC"),
-        createdAt = SupabaseClientManager.parseIsoTimestampMillis(o.optNullableString("created_at")),
-        updatedAt = SupabaseClientManager.parseIsoTimestampMillis(o.optNullableString("updated_at"))
-    )
+    private fun parseTeam(o: JSONObject): Team {
+        val rawBio = o.optNullableString("club_bio")
+        var isRecruiting = o.optBoolean("is_recruiting", false)
+        var recruitingPositions = emptyList<PlayerPosition>()
+        var recruitingNote = o.optNullableString("recruiting_note")
+
+        if (!rawBio.isNullOrBlank()) {
+            val recruitLine = rawBio.lineSequence()
+                .map { it.trim() }
+                .firstOrNull { it.startsWith(RECRUIT_META_PREFIX) }
+            if (recruitLine != null) {
+                try {
+                    val metaObj = JSONObject(recruitLine.removePrefix(RECRUIT_META_PREFIX))
+                    isRecruiting = metaObj.optBoolean("open", false)
+                    val posArr = metaObj.optJSONArray("positions")
+                    if (posArr != null) {
+                        val posList = mutableListOf<PlayerPosition>()
+                        for (i in 0 until posArr.length()) {
+                            posList.add(PlayerPosition.fromRaw(posArr.optString(i)))
+                        }
+                        recruitingPositions = posList.distinct()
+                    }
+                    recruitingNote = metaObj.optString("note", "").takeIf { it.isNotBlank() }
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+        return Team(
+            id = o.optString("id"),
+            seasonId = o.optString("season_id"),
+            managerId = o.optString("manager_id"),
+            managerName = o.optString("manager_name"),
+            name = o.optString("name"),
+            shortTag = o.optString("short_tag"),
+            normalizedName = o.optString("normalized_name"),
+            logoBase64 = o.optNullableString("logo_base64"),
+            accentColorHex = o.optString("accent_color_hex", "#2563EB"),
+            clubBio = rawBio,
+            platform = o.optString("platform", PlatformType.CROSSPLAY.name),
+            status = o.optString("status", TeamStatus.PENDING.name),
+            reviewNote = o.optNullableString("review_note"),
+            groupId = o.optNullableString("group_id"),
+            playerCount = o.optLong("player_count", 0L),
+            visibility = o.optString("visibility", "PUBLIC"),
+            createdAt = SupabaseClientManager.parseIsoTimestampMillis(o.optNullableString("created_at")),
+            updatedAt = SupabaseClientManager.parseIsoTimestampMillis(o.optNullableString("updated_at")),
+            isRecruiting = isRecruiting,
+            recruitingPositions = recruitingPositions,
+            recruitingNote = recruitingNote
+        )
+    }
 
     private fun parsePlayer(o: JSONObject): Player = Player(
         id = o.optString("id"),

@@ -283,10 +283,38 @@ data class Team(
     val playerCount: Long = 0L,
     val visibility: String = "PUBLIC",
     val createdAt: Long? = null,
-    val updatedAt: Long? = null
+    val updatedAt: Long? = null,
+    val isRecruiting: Boolean = false,
+    val recruitingPositions: List<PlayerPosition> = emptyList(),
+    val recruitingNote: String? = null
 ) {
     val statusEnum: TeamStatus get() = TeamStatus.fromRaw(status)
     val platformEnum: PlatformType get() = PlatformType.fromRaw(platform)
+
+    val cleanClubBio: String?
+        get() = clubBio
+            ?.lineSequence()
+            ?.filterNot { it.trim().startsWith("__TMP_RECRUIT__:") }
+            ?.joinToString("\n")
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+}
+
+@Keep
+data class PlayerAccountDirectoryItem(
+    val userId: String = "",
+    val fullName: String = "",
+    val gamertag: String = "",
+    val username: String = "",
+    val platform: PlatformType = PlatformType.PS5,
+    val preferredPosition: PlayerPosition = PlayerPosition.MID,
+    val currentTeamName: String? = null
+) {
+    val displayLabel: String
+        get() = buildString {
+            append(fullName.ifBlank { gamertag })
+            if (gamertag.isNotBlank()) append(" (@$gamertag)")
+        }
 }
 
 @Keep

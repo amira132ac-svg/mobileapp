@@ -5,9 +5,26 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -17,15 +34,19 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -53,14 +74,16 @@ class MainActivity : ComponentActivity() {
 
 private enum class PrimaryDestination(
     val labelFa: String,
+    val detailFa: String,
     val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector
+    val unselectedIcon: ImageVector,
+    val accentColor: Color
 ) {
-    HOME("خانه", Icons.Rounded.Home, Icons.Outlined.Home),
-    EVENTS("رویدادها", Icons.Rounded.EmojiEvents, Icons.Outlined.EmojiEvents),
-    TEAMS("تیم‌ها", Icons.Rounded.Groups, Icons.Outlined.Groups),
-    NEWS("اخبار", Icons.Rounded.Newspaper, Icons.Outlined.Newspaper),
-    ACCOUNT("حساب", Icons.Rounded.Person, Icons.Outlined.Person)
+    HOME("خانه", "پلتفرم", Icons.Rounded.Home, Icons.Outlined.Home, InfinityCyan),
+    EVENTS("رویدادها", "جدول و بازی", Icons.Rounded.EmojiEvents, Icons.Outlined.EmojiEvents, ChampionGold),
+    TEAMS("تیم‌ها", "جذب و قرارداد", Icons.Rounded.Groups, Icons.Outlined.Groups, PitchEmerald),
+    NEWS("اخبار", "اطلاعیه‌ها", Icons.Rounded.Newspaper, Icons.Outlined.Newspaper, InfinityViolet),
+    ACCOUNT("حساب", "پروفایل", Icons.Rounded.Person, Icons.Outlined.Person, TmRoyalBlue)
 }
 
 private enum class OverlayScreen {
@@ -168,6 +191,7 @@ private fun AuthenticatedShell(
     val platformHomeConfig by viewModel.platformHomeConfig.collectAsStateWithLifecycle()
     val activeSeason by viewModel.activeOrSelectedSeason.collectAsStateWithLifecycle()
     val selectedGroupId by viewModel.selectedGroupId.collectAsStateWithLifecycle()
+    val playerAccountsDirectory by viewModel.playerAccountsDirectory.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val databaseErrorMessage by viewModel.databaseErrorMessage.collectAsStateWithLifecycle()
 
@@ -232,6 +256,21 @@ private fun AuthenticatedShell(
     }
     val effectiveUserGamertag = remember(userProfile, currentUserGamertag) {
         userProfile?.effectiveGamertag?.ifBlank { currentUserGamertag } ?: currentUserGamertag
+    }
+
+    val recruitingTeamsCount = remember(approvedTeams) {
+        approvedTeams.count { it.isRecruiting }
+    }
+    val myPendingContractsCount = remember(playerContracts, currentUserId, effectiveUserGamertag) {
+        playerContracts.count {
+            it.statusEnum == ContractStatus.PENDING &&
+                (it.playerUserId == currentUserId ||
+                    (effectiveUserGamertag.isNotBlank() && it.playerGamertag.equals(effectiveUserGamertag, ignoreCase = true)))
+        }
+    }
+    val managerPendingRequestsCount = remember(joinRequests, myTeams, currentUserId) {
+        val ownedIds = myTeams.filter { it.managerId == currentUserId }.map { it.id }.toSet()
+        joinRequests.count { it.teamId in ownedIds && it.statusEnum == JoinRequestStatus.PENDING }
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize().background(CosmicVoid)) {
@@ -324,37 +363,17 @@ private fun AuthenticatedShell(
             },
             bottomBar = {
                 if (!isExpanded && overlay == OverlayScreen.NONE) {
-                    NavigationBar(
-                        containerColor = CosmicNavy,
-                        tonalElevation = 4.dp,
-                        windowInsets = WindowInsets.navigationBars
-                    ) {
-                        PrimaryDestination.entries.forEach { dest ->
-                            val selected = currentDest == dest
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = {
-                                    if (dest == PrimaryDestination.TEAMS) teamsInitialTab = 0
-                                    currentDest = dest
-                                },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = dest.labelFa
-                                    )
-                                },
-                                label = { Text(dest.labelFa, maxLines = 1) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = InfinityCyan,
-                                    selectedTextColor = InfinityCyan,
-                                    indicatorColor = TmRoyalBlue.copy(alpha = 0.22f),
-                                    unselectedIconColor = TextMuted,
-                                    unselectedTextColor = TextMuted
-                                ),
-                                modifier = Modifier.testTag("nav_${dest.name.lowercase()}")
-                            )
+                    TmDetailedBottomBar(
+                        currentDest = currentDest,
+                        eventsBadgeCount = openSeasons.size,
+                        teamsBadgeCount = if (managerPendingRequestsCount > 0) managerPendingRequestsCount else recruitingTeamsCount,
+                        newsBadgeCount = announcements.count { it.pinned },
+                        accountBadgeCount = myPendingContractsCount,
+                        onSelectDestination = { dest ->
+                            if (dest == PrimaryDestination.TEAMS) teamsInitialTab = 0
+                            currentDest = dest
                         }
-                    }
+                    )
                 }
             }
         ) { innerPadding ->
@@ -421,200 +440,212 @@ private fun AuthenticatedShell(
                         }
 
                         OverlayScreen.NONE -> {
-                            when (currentDest) {
-                                PrimaryDestination.HOME -> HomeScreen(
-                                    platformHomeConfig = platformHomeConfig,
-                                    activeSeason = activeSeason,
-                                    seasons = seasons,
-                                    approvedTeams = approvedTeams,
-                                    myTeams = myTeams,
-                                    matches = matches,
-                                    announcements = announcements,
-                                    isAdmin = isAdmin,
-                                    pendingTeamsCount = pendingTeamsCount,
-                                    databaseErrorMessage = databaseErrorMessage,
-                                    onSelectEvent = { ev ->
-                                        viewModel.selectSeason(ev.id)
-                                        superleagueInitialTab = SuperleagueTab.STANDINGS
-                                        currentDest = PrimaryDestination.EVENTS
-                                    },
-                                    onNavigateToStandings = {
-                                        superleagueInitialTab = SuperleagueTab.STANDINGS
-                                        currentDest = PrimaryDestination.EVENTS
-                                    },
-                                    onNavigateToMatches = {
-                                        superleagueInitialTab = SuperleagueTab.MATCHES
-                                        currentDest = PrimaryDestination.EVENTS
-                                    },
-                                    onNavigateToTeams = {
-                                        teamsInitialTab = 0
-                                        currentDest = PrimaryDestination.TEAMS
-                                    },
-                                    onNavigateToNews = { currentDest = PrimaryDestination.NEWS },
-                                    onNavigateToAdmin = {
-                                        if (isAdmin) overlay = OverlayScreen.ADMIN_DASHBOARD
-                                    },
-                                    onOpenRegisterTeam = {
-                                        editingTeam = null
-                                        showRegisterTeamDialog = true
-                                    },
-                                    onAnnouncementClick = { readingAnnouncement = it }
-                                )
+                            AnimatedContent(
+                                targetState = currentDest,
+                                transitionSpec = {
+                                    fadeIn(animationSpec = tween(220)) togetherWith fadeOut(animationSpec = tween(160))
+                                },
+                                label = "main_destination_transition"
+                            ) { dest ->
+                                when (dest) {
+                                    PrimaryDestination.HOME -> HomeScreen(
+                                        platformHomeConfig = platformHomeConfig,
+                                        activeSeason = activeSeason,
+                                        seasons = seasons,
+                                        approvedTeams = approvedTeams,
+                                        myTeams = myTeams,
+                                        matches = matches,
+                                        announcements = announcements,
+                                        isAdmin = isAdmin,
+                                        pendingTeamsCount = pendingTeamsCount,
+                                        databaseErrorMessage = databaseErrorMessage,
+                                        onSelectEvent = { ev ->
+                                            viewModel.selectSeason(ev.id)
+                                            superleagueInitialTab = SuperleagueTab.STANDINGS
+                                            currentDest = PrimaryDestination.EVENTS
+                                        },
+                                        onNavigateToStandings = {
+                                            superleagueInitialTab = SuperleagueTab.STANDINGS
+                                            currentDest = PrimaryDestination.EVENTS
+                                        },
+                                        onNavigateToMatches = {
+                                            superleagueInitialTab = SuperleagueTab.MATCHES
+                                            currentDest = PrimaryDestination.EVENTS
+                                        },
+                                        onNavigateToTeams = {
+                                            teamsInitialTab = 0
+                                            currentDest = PrimaryDestination.TEAMS
+                                        },
+                                        onNavigateToNews = { currentDest = PrimaryDestination.NEWS },
+                                        onNavigateToAdmin = {
+                                            if (isAdmin) overlay = OverlayScreen.ADMIN_DASHBOARD
+                                        },
+                                        onOpenRegisterTeam = {
+                                            editingTeam = null
+                                            showRegisterTeamDialog = true
+                                        },
+                                        onAnnouncementClick = { readingAnnouncement = it }
+                                    )
 
-                                PrimaryDestination.EVENTS -> SuperleagueScreen(
-                                    seasons = seasons,
-                                    activeSeason = activeSeason,
-                                    groups = groups,
-                                    approvedTeams = approvedTeams,
-                                    matches = matches,
-                                    selectedGroupId = selectedGroupId,
-                                    initialTab = superleagueInitialTab,
-                                    onSelectSeason = viewModel::selectSeason,
-                                    onSelectGroup = viewModel::selectGroup,
-                                    onTeamClick = { inspectingTeamId = it.id },
-                                    onOpenRegisterTeam = { ev ->
-                                        viewModel.selectSeason(ev.id)
-                                        editingTeam = null
-                                        showRegisterTeamDialog = true
-                                    }
-                                )
-
-                                PrimaryDestination.TEAMS -> TeamsScreen(
-                                    currentUserId = currentUserId,
-                                    userProfile = userProfile,
-                                    seasons = seasons,
-                                    groups = groups,
-                                    approvedTeams = approvedTeams,
-                                    myTeams = myTeams,
-                                    allPlayers = players,
-                                    joinRequests = joinRequests,
-                                    playerContracts = playerContracts,
-                                    clubMessages = clubMessages,
-                                    isBusy = isBusy,
-                                    initialTab = teamsInitialTab,
-                                    onOpenRegisterTeam = {
-                                        editingTeam = null
-                                        showRegisterTeamDialog = true
-                                    },
-                                    onEditTeam = {
-                                        editingTeam = it
-                                        showRegisterTeamDialog = true
-                                    },
-                                    onDeleteTeam = { viewModel.deleteTeam(it) },
-                                    onTeamClick = { inspectingTeamId = it.id },
-                                    onSubmitJoinRequest = { team, pos, note ->
-                                        viewModel.submitTeamJoinRequest(team, pos, note)
-                                    },
-                                    onRespondToJoinRequest = { req, team, approve, teamPlayers ->
-                                        val newStatus = if (approve) JoinRequestStatus.APPROVED else JoinRequestStatus.REJECTED
-                                        viewModel.respondToJoinRequestByManager(req, team, newStatus, teamPlayers)
-                                    },
-                                    onSendContractOffer = { team, pUid, pName, pTag, plat, pos, dur, terms, desc ->
-                                        viewModel.sendContractOfferByManager(
-                                            team = team,
-                                            playerUserId = pUid,
-                                            playerName = pName,
-                                            playerGamertag = pTag,
-                                            playerPlatform = plat,
-                                            position = pos,
-                                            durationText = dur,
-                                            termsText = terms,
-                                            description = desc
-                                        )
-                                    },
-                                    onRespondToContract = { contract, accept ->
-                                        val newStatus = if (accept) ContractStatus.ACCEPTED else ContractStatus.REJECTED
-                                        val contractTeam = allKnownTeams.firstOrNull { it.id == contract.teamId }
-                                        val contractTeamPlayers = players.filter { it.teamId == contract.teamId }
-                                        viewModel.respondToContractByPlayer(
-                                            contract = contract,
-                                            newStatus = newStatus,
-                                            team = contractTeam,
-                                            existingTeamPlayers = contractTeamPlayers
-                                        )
-                                    },
-                                    onSendClubMessage = { team, targetUid, targetName, targetTag, msg ->
-                                        viewModel.sendClubMessage(
-                                            team = team,
-                                            targetPlayerUserId = targetUid,
-                                            targetPlayerName = targetName,
-                                            targetPlayerGamertag = targetTag,
-                                            messageText = msg
-                                        )
-                                    }
-                                )
-
-                                PrimaryDestination.NEWS -> NewsScreen(
-                                    announcements = announcements,
-                                    isAdmin = isAdmin,
-                                    onOpenAdminNews = { overlay = OverlayScreen.ADMIN_DASHBOARD },
-                                    onSelectAnnouncement = { readingAnnouncement = it }
-                                )
-
-                                PrimaryDestination.ACCOUNT -> AccountScreen(
-                                    currentUserId = currentUserId,
-                                    userProfile = userProfile,
-                                    userEmail = currentUserEmail,
-                                    userUsername = currentUserUsername,
-                                    userPhone = currentUserPhone,
-                                    userFirstNameFallback = currentUserFirstName,
-                                    userLastNameFallback = currentUserLastName,
-                                    userGamertagFallback = currentUserGamertag,
-                                    userPlatformFallback = currentUserPlatform,
-                                    isAdmin = isAdmin,
-                                    approvedTeams = approvedTeams,
-                                    myTeams = myTeams,
-                                    seasons = seasons,
-                                    joinRequests = joinRequests,
-                                    playerContracts = playerContracts,
-                                    clubMessages = clubMessages,
-                                    unreadNotifications = unreadCount,
-                                    isBusy = isBusy,
-                                    onSaveProfile = { first, last, tag, plat, contact ->
-                                        viewModel.updateProfile(
-                                            firstName = first,
-                                            lastName = last,
-                                            gamertag = tag,
-                                            platform = plat,
-                                            contactHandle = contact
-                                        )
-                                    },
-                                    onInspectTeam = { inspectingTeamId = it.id },
-                                    onSubmitJoinRequest = { team, pos, note ->
-                                        viewModel.submitTeamJoinRequest(team, pos, note)
-                                    },
-                                    onSendClubMessage = { team, targetUid, targetName, targetTag, msg ->
-                                        viewModel.sendClubMessage(
-                                            team = team,
-                                            targetPlayerUserId = targetUid,
-                                            targetPlayerName = targetName,
-                                            targetPlayerGamertag = targetTag,
-                                            messageText = msg
-                                        )
-                                    },
-                                    onRespondToContract = { contract, accept ->
-                                        val newStatus = if (accept) ContractStatus.ACCEPTED else ContractStatus.REJECTED
-                                        val contractTeam = allKnownTeams.firstOrNull { it.id == contract.teamId }
-                                        val contractTeamPlayers = players.filter { it.teamId == contract.teamId }
-                                        viewModel.respondToContractByPlayer(
-                                            contract = contract,
-                                            newStatus = newStatus,
-                                            team = contractTeam,
-                                            existingTeamPlayers = contractTeamPlayers
-                                        )
-                                    },
-                                    onOpenNotifications = { overlay = OverlayScreen.NOTIFICATIONS },
-                                    onOpenTeamManagerPanel = {
-                                        teamsInitialTab = 1
-                                        currentDest = PrimaryDestination.TEAMS
-                                    },
-                                    onOpenAdminDashboard = { overlay = OverlayScreen.ADMIN_DASHBOARD },
-                                    onSignOut = {
-                                        scope.launch {
-                                            SupabaseClientManager.clearSession(context)
+                                    PrimaryDestination.EVENTS -> SuperleagueScreen(
+                                        seasons = seasons,
+                                        activeSeason = activeSeason,
+                                        groups = groups,
+                                        approvedTeams = approvedTeams,
+                                        matches = matches,
+                                        selectedGroupId = selectedGroupId,
+                                        initialTab = superleagueInitialTab,
+                                        onSelectSeason = viewModel::selectSeason,
+                                        onSelectGroup = viewModel::selectGroup,
+                                        onTeamClick = { inspectingTeamId = it.id },
+                                        onOpenRegisterTeam = { ev ->
+                                            viewModel.selectSeason(ev.id)
+                                            editingTeam = null
+                                            showRegisterTeamDialog = true
                                         }
-                                    }
-                                )
+                                    )
+
+                                    PrimaryDestination.TEAMS -> TeamsScreen(
+                                        currentUserId = currentUserId,
+                                        userProfile = userProfile,
+                                        seasons = seasons,
+                                        groups = groups,
+                                        approvedTeams = approvedTeams,
+                                        myTeams = myTeams,
+                                        allPlayers = players,
+                                        joinRequests = joinRequests,
+                                        playerContracts = playerContracts,
+                                        clubMessages = clubMessages,
+                                        playerAccountsDirectory = playerAccountsDirectory,
+                                        isBusy = isBusy,
+                                        initialTab = teamsInitialTab,
+                                        onOpenRegisterTeam = {
+                                            editingTeam = null
+                                            showRegisterTeamDialog = true
+                                        },
+                                        onEditTeam = {
+                                            editingTeam = it
+                                            showRegisterTeamDialog = true
+                                        },
+                                        onDeleteTeam = { viewModel.deleteTeam(it) },
+                                        onTeamClick = { inspectingTeamId = it.id },
+                                        onUpdateTeamRecruitment = { team, isRecruiting, positions, note ->
+                                            viewModel.updateTeamRecruitmentStatus(team, isRecruiting, positions, note)
+                                        },
+                                        onSubmitJoinRequest = { team, pos, note ->
+                                            viewModel.submitTeamJoinRequest(team, pos, note)
+                                        },
+                                        onRespondToJoinRequest = { req, team, approve, teamPlayers ->
+                                            val newStatus = if (approve) JoinRequestStatus.APPROVED else JoinRequestStatus.REJECTED
+                                            viewModel.respondToJoinRequestByManager(req, team, newStatus, teamPlayers)
+                                        },
+                                        onSendContractOffer = { team, pUid, pName, pTag, plat, pos, dur, terms, desc ->
+                                            viewModel.sendContractOfferByManager(
+                                                team = team,
+                                                playerUserId = pUid,
+                                                playerName = pName,
+                                                playerGamertag = pTag,
+                                                playerPlatform = plat,
+                                                position = pos,
+                                                durationText = dur,
+                                                termsText = terms,
+                                                description = desc
+                                            )
+                                        },
+                                        onRespondToContract = { contract, accept ->
+                                            val newStatus = if (accept) ContractStatus.ACCEPTED else ContractStatus.REJECTED
+                                            val contractTeam = allKnownTeams.firstOrNull { it.id == contract.teamId }
+                                            val contractTeamPlayers = players.filter { it.teamId == contract.teamId }
+                                            viewModel.respondToContractByPlayer(
+                                                contract = contract,
+                                                newStatus = newStatus,
+                                                team = contractTeam,
+                                                existingTeamPlayers = contractTeamPlayers
+                                            )
+                                        },
+                                        onSendClubMessage = { team, targetUid, targetName, targetTag, msg ->
+                                            viewModel.sendClubMessage(
+                                                team = team,
+                                                targetPlayerUserId = targetUid,
+                                                targetPlayerName = targetName,
+                                                targetPlayerGamertag = targetTag,
+                                                messageText = msg
+                                            )
+                                        }
+                                    )
+
+                                    PrimaryDestination.NEWS -> NewsScreen(
+                                        announcements = announcements,
+                                        isAdmin = isAdmin,
+                                        onOpenAdminNews = { overlay = OverlayScreen.ADMIN_DASHBOARD },
+                                        onSelectAnnouncement = { readingAnnouncement = it }
+                                    )
+
+                                    PrimaryDestination.ACCOUNT -> AccountScreen(
+                                        currentUserId = currentUserId,
+                                        userProfile = userProfile,
+                                        userEmail = currentUserEmail,
+                                        userUsername = currentUserUsername,
+                                        userPhone = currentUserPhone,
+                                        userFirstNameFallback = currentUserFirstName,
+                                        userLastNameFallback = currentUserLastName,
+                                        userGamertagFallback = currentUserGamertag,
+                                        userPlatformFallback = currentUserPlatform,
+                                        isAdmin = isAdmin,
+                                        approvedTeams = approvedTeams,
+                                        myTeams = myTeams,
+                                        seasons = seasons,
+                                        joinRequests = joinRequests,
+                                        playerContracts = playerContracts,
+                                        clubMessages = clubMessages,
+                                        unreadNotifications = unreadCount,
+                                        isBusy = isBusy,
+                                        onSaveProfile = { first, last, tag, plat, contact ->
+                                            viewModel.updateProfile(
+                                                firstName = first,
+                                                lastName = last,
+                                                gamertag = tag,
+                                                platform = plat,
+                                                contactHandle = contact
+                                            )
+                                        },
+                                        onInspectTeam = { inspectingTeamId = it.id },
+                                        onSubmitJoinRequest = { team, pos, note ->
+                                            viewModel.submitTeamJoinRequest(team, pos, note)
+                                        },
+                                        onSendClubMessage = { team, targetUid, targetName, targetTag, msg ->
+                                            viewModel.sendClubMessage(
+                                                team = team,
+                                                targetPlayerUserId = targetUid,
+                                                targetPlayerName = targetName,
+                                                targetPlayerGamertag = targetTag,
+                                                messageText = msg
+                                            )
+                                        },
+                                        onRespondToContract = { contract, accept ->
+                                            val newStatus = if (accept) ContractStatus.ACCEPTED else ContractStatus.REJECTED
+                                            val contractTeam = allKnownTeams.firstOrNull { it.id == contract.teamId }
+                                            val contractTeamPlayers = players.filter { it.teamId == contract.teamId }
+                                            viewModel.respondToContractByPlayer(
+                                                contract = contract,
+                                                newStatus = newStatus,
+                                                team = contractTeam,
+                                                existingTeamPlayers = contractTeamPlayers
+                                            )
+                                        },
+                                        onOpenNotifications = { overlay = OverlayScreen.NOTIFICATIONS },
+                                        onOpenTeamManagerPanel = {
+                                            teamsInitialTab = 1
+                                            currentDest = PrimaryDestination.TEAMS
+                                        },
+                                        onOpenAdminDashboard = { overlay = OverlayScreen.ADMIN_DASHBOARD },
+                                        onSignOut = {
+                                            scope.launch {
+                                                SupabaseClientManager.clearSession(context)
+                                            }
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -702,5 +733,179 @@ private fun AuthenticatedShell(
             announcement = ann,
             onDismiss = { readingAnnouncement = null }
         )
+    }
+}
+
+@Composable
+private fun TmDetailedBottomBar(
+    currentDest: PrimaryDestination,
+    eventsBadgeCount: Int,
+    teamsBadgeCount: Int,
+    newsBadgeCount: Int,
+    accountBadgeCount: Int,
+    onSelectDestination: (PrimaryDestination) -> Unit
+) {
+    Surface(
+        color = CosmicNavy,
+        tonalElevation = 8.dp,
+        shadowElevation = 16.dp,
+        border = BorderStroke(
+            width = 1.dp,
+            brush = Brush.horizontalGradient(
+                listOf(
+                    CosmicBorder,
+                    currentDest.accentColor.copy(alpha = 0.65f),
+                    CosmicBorder
+                )
+            )
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.navigationBars)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PrimaryDestination.entries.forEach { dest ->
+                val selected = currentDest == dest
+                val badgeCount = when (dest) {
+                    PrimaryDestination.HOME -> 0
+                    PrimaryDestination.EVENTS -> eventsBadgeCount
+                    PrimaryDestination.TEAMS -> teamsBadgeCount
+                    PrimaryDestination.NEWS -> newsBadgeCount
+                    PrimaryDestination.ACCOUNT -> accountBadgeCount
+                }
+                val interactionSource = remember { MutableInteractionSource() }
+                val isHovered by interactionSource.collectIsHoveredAsState()
+                val isPressed by interactionSource.collectIsPressedAsState()
+
+                val scale by animateFloatAsState(
+                    targetValue = when {
+                        isPressed -> 0.93f
+                        selected -> 1.03f
+                        isHovered -> 1.02f
+                        else -> 1f
+                    },
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    ),
+                    label = "bottom_nav_scale_${dest.name}"
+                )
+
+                val pillColor by animateColorAsState(
+                    targetValue = when {
+                        selected -> dest.accentColor.copy(alpha = 0.20f)
+                        isHovered || isPressed -> CosmicSurfaceHigh
+                        else -> Color.Transparent
+                    },
+                    label = "bottom_nav_pill_${dest.name}"
+                )
+
+                val borderColor by animateColorAsState(
+                    targetValue = when {
+                        selected -> dest.accentColor.copy(alpha = 0.65f)
+                        isHovered -> dest.accentColor.copy(alpha = 0.35f)
+                        else -> Color.Transparent
+                    },
+                    label = "bottom_nav_border_${dest.name}"
+                )
+
+                val contentColor by animateColorAsState(
+                    targetValue = when {
+                        selected -> dest.accentColor
+                        isHovered -> TextPrimary
+                        else -> TextSecondary
+                    },
+                    label = "bottom_nav_content_${dest.name}"
+                )
+
+                Box(
+                    modifier = Modifier
+                        .weight(if (selected) 1.22f else 1f)
+                        .heightIn(min = 58.dp)
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                        }
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(pillColor)
+                        .border(1.dp, borderColor, RoundedCornerShape(16.dp))
+                        .hoverable(interactionSource = interactionSource)
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = null,
+                            onClick = { onSelectDestination(dest) }
+                        )
+                        .padding(horizontal = 4.dp, vertical = 6.dp)
+                        .testTag("nav_${dest.name.lowercase()}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        // Top glowing indicator dot for active tab
+                        Box(
+                            modifier = Modifier
+                                .width(if (selected) 20.dp else 6.dp)
+                                .height(3.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (selected) dest.accentColor
+                                    else if (isHovered) dest.accentColor.copy(alpha = 0.4f)
+                                    else Color.Transparent
+                                )
+                        )
+
+                        BadgedBox(
+                            badge = {
+                                if (badgeCount > 0) {
+                                    Badge(
+                                        containerColor = if (selected) dest.accentColor else CosmicSurfaceHigh,
+                                        contentColor = if (selected) Color.Black else dest.accentColor
+                                    ) {
+                                        Text(
+                                            text = badgeCount.coerceAtMost(99).toFa(),
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                contentDescription = dest.labelFa,
+                                tint = contentColor,
+                                modifier = Modifier.size(if (selected) 22.dp else 20.dp)
+                            )
+                        }
+
+                        Text(
+                            text = dest.labelFa,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (selected) TextPrimary else contentColor,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+
+                        Text(
+                            text = dest.detailFa,
+                            fontSize = 9.sp,
+                            color = if (selected) dest.accentColor else TextMuted,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
     }
 }

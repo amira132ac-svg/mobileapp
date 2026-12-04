@@ -129,6 +129,94 @@ class TmProClubsViewModel(
     val clubMessagesState: StateFlow<UiState<List<ClubMessage>>> =
         repository.observeClubMessages(currentUserId).toSafeStateFlow("clubMessages")
 
+    val registeredUsersState: StateFlow<UiState<List<UserProfile>>> =
+        repository.observeRegisteredUserProfiles(currentUserId).toSafeStateFlow("registeredUsers")
+
+    val playerAccountsDirectory: StateFlow<List<PlayerAccountDirectoryItem>> = combine(
+        registeredUsersState,
+        playersState,
+        joinRequestsState,
+        playerContractsState,
+        approvedTeamsState
+    ) { usersUi, playersUi, requestsUi, contractsUi, teamsUi ->
+        val users = (usersUi as? UiState.Success)?.data.orEmpty()
+        val players = (playersUi as? UiState.Success)?.data.orEmpty()
+        val requests = (requestsUi as? UiState.Success)?.data.orEmpty()
+        val contracts = (contractsUi as? UiState.Success)?.data.orEmpty()
+        val teamsById = (teamsUi as? UiState.Success)?.data.orEmpty().associateBy { it.id }
+
+        val byKey = linkedMapOf<String, PlayerAccountDirectoryItem>()
+
+        // 1. Registered user accounts
+        users.forEach { u ->
+            val tag = u.effectiveGamertag.ifBlank { u.username }
+            val name = u.fullName.ifBlank { u.displayName }
+            if (name.isNotBlank() || tag.isNotBlank()) {
+                val key = (tag.ifBlank { u.userId }).lowercase()
+                byKey[key] = PlayerAccountDirectoryItem(
+                    userId = u.userId,
+                    fullName = name.ifBlank { tag },
+                    gamertag = tag,
+                    username = u.username,
+                    platform = u.platformEnum.let { if (it == PlatformType.CROSSPLAY) PlatformType.PS5 else it },
+                    preferredPosition = PlayerPosition.MID,
+                    currentTeamName = null
+                )
+            }
+        }
+
+        // 2. Join request applicants (always include userId, platform, position)
+        requests.forEach { req ->
+            val key = (req.playerGamertag.ifBlank { req.playerUserId }).lowercase()
+            val existing = byKey[key]
+            byKey[key] = PlayerAccountDirectoryItem(
+                userId = req.playerUserId.ifBlank { existing?.userId.orEmpty() },
+                fullName = req.playerName.ifBlank { existing?.fullName.orEmpty() },
+                gamertag = req.playerGamertag.ifBlank { existing?.gamertag.orEmpty() },
+                username = existing?.username.orEmpty(),
+                platform = req.platformEnum.let { if (it == PlatformType.CROSSPLAY) PlatformType.PS5 else it },
+                preferredPosition = req.positionEnum,
+                currentTeamName = existing?.currentTeamName
+            )
+        }
+
+        // 3. Squad players across teams
+        players.forEach { p ->
+            val key = p.gamertag.lowercase().ifBlank { p.id }
+            val existing = byKey[key]
+            val teamName = teamsById[p.teamId]?.name
+            byKey[key] = PlayerAccountDirectoryItem(
+                userId = existing?.userId.orEmpty(),
+                fullName = p.fullName.ifBlank { existing?.fullName.orEmpty() },
+                gamertag = p.gamertag.ifBlank { existing?.gamertag.orEmpty() },
+                username = existing?.username.orEmpty(),
+                platform = existing?.platform ?: teamsById[p.teamId]?.platformEnum?.let {
+                    if (it == PlatformType.CROSSPLAY) PlatformType.PS5 else it
+                } ?: PlatformType.PS5,
+                preferredPosition = p.positionEnum,
+                currentTeamName = teamName ?: existing?.currentTeamName
+            )
+        }
+
+        // 4. Past contract recipients
+        contracts.forEach { c ->
+            val key = (c.playerGamertag.ifBlank { c.playerUserId }).lowercase()
+            if (key.isNotBlank() && !byKey.containsKey(key)) {
+                byKey[key] = PlayerAccountDirectoryItem(
+                    userId = c.playerUserId,
+                    fullName = c.playerName,
+                    gamertag = c.playerGamertag,
+                    username = "",
+                    platform = c.platformEnum.let { if (it == PlatformType.CROSSPLAY) PlatformType.PS5 else it },
+                    preferredPosition = c.positionEnum,
+                    currentTeamName = c.teamName.takeIf { c.statusEnum == ContractStatus.ACCEPTED }
+                )
+            }
+        }
+
+        byKey.values.sortedBy { it.fullName.lowercase() }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val auditLogsState: StateFlow<UiState<List<ResultAuditLog>>> =
         isAdmin.flatMapLatest { adminFlag ->
@@ -424,6 +512,28 @@ class TmProClubsViewModel(
                 newClubBio = newClubBio,
                 newLogoBase64 = newLogoBase64,
                 resubmitForReview = resubmitForReview
+            )
+        }
+    }
+
+    fun updateTeamRecruitmentStatus(
+        team: Team,
+        isRecruiting: Boolean,
+        recruitingPositions: List<PlayerPosition>,
+        recruitingNote: String?,
+        onDone: () -> Unit = {}
+    ) {
+        val msg = if (isRecruiting) {
+            "وضعیت «درخواست جذب بازیکن» برای تیم ${team.name} فعال شد و بازیکنان می‌توانند پیام و درخواست عضویت ارسال کنند."
+        } else {
+            "وضعیت جذب بازیکن برای تیم ${team.name} بسته شد."
+        }
+        launchAction(msg, onDone) {
+            repository.updateTeamRecruitmentStatus(
+                team = team,
+                isRecruiting = isRecruiting,
+                recruitingPositions = recruitingPositions,
+                recruitingNote = recruitingNote
             )
         }
     }
