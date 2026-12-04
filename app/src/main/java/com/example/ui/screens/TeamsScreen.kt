@@ -2,9 +2,11 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -12,6 +14,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -23,22 +26,78 @@ import com.example.ui.theme.*
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TeamsScreen(
+    currentUserId: String,
+    userProfile: UserProfile?,
     seasons: List<Season>,
     groups: List<LeagueGroup>,
     approvedTeams: List<Team>,
     myTeams: List<Team>,
     allPlayers: List<Player>,
+    joinRequests: List<TeamJoinRequest>,
+    playerContracts: List<PlayerContract>,
+    clubMessages: List<ClubMessage>,
+    isBusy: Boolean,
+    initialTab: Int = 0,
     onOpenRegisterTeam: () -> Unit,
     onEditTeam: (Team) -> Unit,
     onDeleteTeam: (Team) -> Unit,
-    onTeamClick: (Team) -> Unit
+    onTeamClick: (Team) -> Unit,
+    onSubmitJoinRequest: (team: Team, preferredPosition: PlayerPosition, note: String?) -> Unit,
+    onRespondToJoinRequest: (request: TeamJoinRequest, team: Team, approve: Boolean, existingTeamPlayers: List<Player>) -> Unit,
+    onSendContractOffer: (
+        team: Team,
+        playerUserId: String,
+        playerName: String,
+        playerGamertag: String,
+        platform: PlatformType,
+        position: PlayerPosition,
+        durationText: String,
+        termsText: String,
+        description: String
+    ) -> Unit,
+    onRespondToContract: (contract: PlayerContract, accept: Boolean) -> Unit,
+    onSendClubMessage: (
+        team: Team,
+        targetPlayerUserId: String,
+        targetPlayerName: String,
+        targetPlayerGamertag: String,
+        messageText: String
+    ) -> Unit
 ) {
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Approved Directory, 1 = My Teams (Manager Dashboard)
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) } // 0 = Active Teams Directory, 1 = Team Manager Panel
     var searchQuery by remember { mutableStateOf("") }
+
+    // Role-based access check: ONLY teams where managerId == currentUserId belong to this manager
+    val ownedTeams = remember(myTeams, currentUserId) {
+        myTeams.filter { it.managerId == currentUserId }
+    }
+    val isTeamManager = ownedTeams.isNotEmpty()
+
+    var selectedManagedTeamId by remember(ownedTeams) {
+        mutableStateOf(ownedTeams.firstOrNull()?.id.orEmpty())
+    }
+    val activeManagedTeam = remember(ownedTeams, selectedManagedTeamId) {
+        ownedTeams.firstOrNull { it.id == selectedManagedTeamId } ?: ownedTeams.firstOrNull()
+    }
+
+    // Manager panel sub-sections: 0 = مشخصات و بازیکنان, 1 = درخواست‌های عضویت, 2 = قراردادها, 3 = پیام‌های بازیکنان
+    var managerSubTab by remember { mutableIntStateOf(0) }
+
+    // Dialog states
+    var requestingJoinTeam by remember { mutableStateOf<Team?>(null) }
+    var messagingManagerTeam by remember { mutableStateOf<Team?>(null) }
+    var managerMessagingThread by remember { mutableStateOf<PlayerThreadSummary?>(null) }
+    var showSendContractDialogForTeam by remember { mutableStateOf<Team?>(null) }
+    var contractPrefillPlayer by remember { mutableStateOf<ContractPrefillData?>(null) }
+    var inspectingContract by remember { mutableStateOf<PlayerContract?>(null) }
 
     val seasonNameMap = remember(seasons) { seasons.associate { it.id to it.name } }
     val groupNameMap = remember(groups) { groups.associate { it.id to it.name } }
     val playerCountByTeam = remember(allPlayers) { allPlayers.groupingBy { it.teamId }.eachCount() }
+
+    val myJoinRequestsByTeam = remember(joinRequests, currentUserId) {
+        joinRequests.filter { it.playerUserId == currentUserId }.associateBy { it.teamId }
+    }
 
     val filteredApproved = remember(approvedTeams, searchQuery) {
         if (searchQuery.isBlank()) approvedTeams
@@ -47,6 +106,53 @@ fun TeamsScreen(
                 it.shortTag.contains(searchQuery, ignoreCase = true) ||
                 it.managerName.contains(searchQuery, ignoreCase = true)
         }
+    }
+
+    val playerFullName = remember(userProfile) {
+        userProfile?.fullName?.ifBlank { "بازیکن" } ?: "بازیکن"
+    }
+    val playerGamertag = remember(userProfile) {
+        userProfile?.effectiveGamertag.orEmpty()
+    }
+
+    val managedTeamPlayers = remember(allPlayers, activeManagedTeam?.id) {
+        val teamId = activeManagedTeam?.id ?: return@remember emptyList()
+        allPlayers.filter { it.teamId == teamId }
+    }
+    val managedTeamRequests = remember(joinRequests, activeManagedTeam?.id) {
+        val teamId = activeManagedTeam?.id ?: return@remember emptyList()
+        joinRequests.filter { it.teamId == teamId }
+    }
+    val pendingRequestsCount = remember(managedTeamRequests) {
+        managedTeamRequests.count { it.statusEnum == JoinRequestStatus.PENDING }
+    }
+    val managedTeamContracts = remember(playerContracts, activeManagedTeam?.id) {
+        val teamId = activeManagedTeam?.id ?: return@remember emptyList()
+        playerContracts.filter { it.teamId == teamId }
+    }
+    val managedTeamMessages = remember(clubMessages, activeManagedTeam?.id) {
+        val teamId = activeManagedTeam?.id ?: return@remember emptyList()
+        clubMessages.filter { it.teamId == teamId }
+    }
+    val playerThreads = remember(managedTeamMessages, activeManagedTeam?.managerId) {
+        val mgrId = activeManagedTeam?.managerId.orEmpty()
+        managedTeamMessages
+            .groupBy { it.playerUserId.ifBlank { it.senderId } }
+            .mapNotNull { (pUid, msgs) ->
+                if (pUid.isBlank() || pUid == mgrId) return@mapNotNull null
+                val latest = msgs.maxByOrNull { it.createdAt ?: 0L } ?: return@mapNotNull null
+                val pName = msgs.firstOrNull { it.playerName.isNotBlank() }?.playerName
+                    ?: msgs.firstOrNull { it.senderId == pUid }?.senderName
+                    ?: "بازیکن"
+                val pTag = msgs.firstOrNull { it.playerGamertag.isNotBlank() }?.playerGamertag.orEmpty()
+                PlayerThreadSummary(
+                    playerUserId = pUid,
+                    playerName = pName,
+                    playerGamertag = pTag,
+                    lastMessage = latest.messageText,
+                    messageCount = msgs.size
+                )
+            }
     }
 
     Box(
@@ -63,13 +169,18 @@ fun TeamsScreen(
                 Tab(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    text = { Text("تیم‌های تأیید شده (${approvedTeams.size.toFa()})") },
+                    text = { Text("تیم‌های فعال (${approvedTeams.size.toFa()})") },
                     modifier = Modifier.testTag("teams_tab_approved")
                 )
                 Tab(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    text = { Text("تیم‌های من (${myTeams.size.toFa()})") },
+                    text = {
+                        Text(
+                            if (isTeamManager) "پنل مدیر تیم (${ownedTeams.size.toFa()})"
+                            else "پنل مدیران تیم"
+                        )
+                    },
                     modifier = Modifier.testTag("teams_tab_my_dashboard")
                 )
             }
@@ -107,41 +218,540 @@ fun TeamsScreen(
                         }
                     } else {
                         items(filteredApproved, key = { it.id }) { team ->
+                            val myReq = myJoinRequestsByTeam[team.id]
+                            val isOwnTeam = team.managerId == currentUserId
                             TeamCardItem(
                                 team = team,
                                 seasonName = seasonNameMap[team.seasonId] ?: "TMPROCLUBS",
                                 groupName = team.groupId?.let { groupNameMap[it] },
                                 actualPlayerCount = playerCountByTeam[team.id] ?: team.playerCount.toInt(),
                                 isManagerView = false,
+                                isOwnTeam = isOwnTeam,
+                                myJoinRequest = myReq,
                                 onClick = { onTeamClick(team) },
-                                onEdit = {},
-                                onDelete = {}
+                                onEdit = { if (isOwnTeam) onEditTeam(team) },
+                                onDelete = { if (isOwnTeam) onDeleteTeam(team) },
+                                onRequestJoin = { requestingJoinTeam = team },
+                                onMessageManager = { messagingManagerTeam = team },
+                                onOpenManagerPanel = {
+                                    selectedManagedTeamId = team.id
+                                    selectedTab = 1
+                                }
                             )
                         }
                     }
                 } else {
-                    if (myTeams.isEmpty()) {
+                    // TAB 1: DEDICATED TEAM MANAGER PANEL (STRICT ROLE-BASED ACCESS)
+                    if (!isTeamManager || activeManagedTeam == null) {
                         item {
-                            EmptyStatePanel(
-                                icon = Icons.Rounded.AddBusiness,
-                                title = "شما هنوز تیمی ثبت نکرده‌اید",
-                                message = "تیم خود را در رویدادهای باز پلتفرم TMPROCLUBS ثبت کنید، لیست بازیکنان را اضافه نمایید و وضعیت تأیید را به‌صورت لحظه‌ای دنبال کنید.",
-                                actionLabel = "ثبت اولین تیم",
-                                onActionClick = onOpenRegisterTeam
-                            )
+                            CosmicCard(accentBorder = WarningAmber.copy(alpha = 0.6f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Lock,
+                                        contentDescription = null,
+                                        tint = WarningAmber,
+                                        modifier = Modifier.size(32.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "پنل اختصاصی مدیران تیم",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = TextPrimary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "دسترسی به پنل مدیریت تیم‌ها، ارسال فرم قرارداد و مدیریت درخواست‌های عضویت فقط مخصوص مدیران تیم‌ها است. کاربران عادی به پنل مدیریتی سایر تیم‌ها دسترسی ندارند.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextSecondary
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(14.dp))
+                                Button(
+                                    onClick = onOpenRegisterTeam,
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = TmRoyalBlue),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Rounded.AddBusiness, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("ثبت تیم جدید و دریافت پنل مدیریت تیم", fontWeight = FontWeight.Bold)
+                                }
+                            }
                         }
                     } else {
-                        items(myTeams, key = { it.id }) { team ->
+                        // Multi-team selector if manager owns multiple teams across seasons
+                        if (ownedTeams.size > 1) {
+                            item {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    ownedTeams.forEach { t ->
+                                        val selected = t.id == activeManagedTeam.id
+                                        FilterChip(
+                                            selected = selected,
+                                            onClick = { selectedManagedTeamId = t.id },
+                                            label = {
+                                                Text(
+                                                    text = "${t.name} [${t.shortTag}]",
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Shield,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        val managedTeam = activeManagedTeam
+
+                        // Team Manager Header Card
+                        item {
                             TeamCardItem(
-                                team = team,
-                                seasonName = seasonNameMap[team.seasonId] ?: "TMPROCLUBS",
-                                groupName = team.groupId?.let { groupNameMap[it] },
-                                actualPlayerCount = playerCountByTeam[team.id] ?: team.playerCount.toInt(),
+                                team = managedTeam,
+                                seasonName = seasonNameMap[managedTeam.seasonId] ?: "TMPROCLUBS",
+                                groupName = managedTeam.groupId?.let { groupNameMap[it] },
+                                actualPlayerCount = managedTeamPlayers.size,
                                 isManagerView = true,
-                                onClick = { onTeamClick(team) },
-                                onEdit = { onEditTeam(team) },
-                                onDelete = { onDeleteTeam(team) }
+                                isOwnTeam = true,
+                                myJoinRequest = null,
+                                onClick = { onTeamClick(managedTeam) },
+                                onEdit = { onEditTeam(managedTeam) },
+                                onDelete = { onDeleteTeam(managedTeam) },
+                                onRequestJoin = {},
+                                onMessageManager = {},
+                                onOpenManagerPanel = {}
                             )
+                        }
+
+                        // Manager Panel Sub-Navigation
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                ManagerSubTabChip(
+                                    title = "ترکیب و بازیکنان (${managedTeamPlayers.size.toFa()})",
+                                    icon = Icons.Rounded.Groups,
+                                    selected = managerSubTab == 0,
+                                    badgeCount = 0,
+                                    onClick = { managerSubTab = 0 }
+                                )
+                                ManagerSubTabChip(
+                                    title = "درخواست‌های عضویت (${managedTeamRequests.size.toFa()})",
+                                    icon = Icons.Rounded.PersonAdd,
+                                    selected = managerSubTab == 1,
+                                    badgeCount = pendingRequestsCount,
+                                    onClick = { managerSubTab = 1 }
+                                )
+                                ManagerSubTabChip(
+                                    title = "سیستم قراردادها (${managedTeamContracts.size.toFa()})",
+                                    icon = Icons.Rounded.Description,
+                                    selected = managerSubTab == 2,
+                                    badgeCount = 0,
+                                    onClick = { managerSubTab = 2 }
+                                )
+                                ManagerSubTabChip(
+                                    title = "پیام‌های بازیکنان (${playerThreads.size.toFa()})",
+                                    icon = Icons.Rounded.Forum,
+                                    selected = managerSubTab == 3,
+                                    badgeCount = 0,
+                                    onClick = { managerSubTab = 3 }
+                                )
+                            }
+                        }
+
+                        when (managerSubTab) {
+                            0 -> {
+                                // Squad & Quick Contract Action
+                                item {
+                                    CosmicCard(accentBorder = PitchEmerald.copy(alpha = 0.45f)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "بازیکنان تیم ${managedTeam.name}",
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    color = TextPrimary,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Text(
+                                                    text = "می‌توانید ترکیب تیم را مدیریت کنید یا برای هر بازیکن فرم قرارداد رسمی ارسال نمایید.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = TextSecondary
+                                                )
+                                            }
+                                            Button(
+                                                onClick = { onTeamClick(managedTeam) },
+                                                shape = RoundedCornerShape(10.dp),
+                                                colors = ButtonDefaults.buttonColors(containerColor = TmRoyalBlue)
+                                            ) {
+                                                Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("مدیریت ترکیب")
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (managedTeamPlayers.isEmpty()) {
+                                    item {
+                                        EmptyStatePanel(
+                                            icon = Icons.Rounded.PeopleOutline,
+                                            title = "هنوز بازیکنی در ترکیب ثبت نشده است",
+                                            message = "از بخش «مدیریت ترکیب» یا با تأیید درخواست‌های عضویت و قراردادها، بازیکنان تیم را اضافه کنید.",
+                                            actionLabel = "افزودن بازیکن",
+                                            onActionClick = { onTeamClick(managedTeam) }
+                                        )
+                                    }
+                                } else {
+                                    items(managedTeamPlayers, key = { it.id }) { player ->
+                                        CosmicCard {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = player.fullName,
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        color = TextPrimary,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                    Text(
+                                                        text = "گیمرتگ: ${player.gamertag} • پست: ${player.positionEnum.labelFa} • شماره ${player.jerseyNumber.toFa()}",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = InfinityCyan
+                                                    )
+                                                }
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        contractPrefillPlayer = ContractPrefillData(
+                                                            playerUserId = "",
+                                                            playerName = player.fullName,
+                                                            playerGamertag = player.gamertag,
+                                                            platform = managedTeam.platformEnum.let {
+                                                                if (it == PlatformType.CROSSPLAY) PlatformType.PS5 else it
+                                                            },
+                                                            position = player.positionEnum
+                                                        )
+                                                        showSendContractDialogForTeam = managedTeam
+                                                    },
+                                                    shape = RoundedCornerShape(10.dp)
+                                                ) {
+                                                    Icon(Icons.Rounded.Assignment, contentDescription = null, modifier = Modifier.size(16.dp), tint = ChampionGold)
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("ارسال قرارداد", color = ChampionGold, style = MaterialTheme.typography.labelMedium)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            1 -> {
+                                // Incoming Membership Requests for this Team
+                                if (managedTeamRequests.isEmpty()) {
+                                    item {
+                                        EmptyStatePanel(
+                                            icon = Icons.Rounded.MarkEmailRead,
+                                            title = "درخواست عضویتی ثبت نشده است",
+                                            message = "وقتی بازیکنان از بخش «تیم‌ها» برای تیم شما درخواست عضویت ارسال کنند، در این پنل قابل بررسی و تأیید خواهد بود."
+                                        )
+                                    }
+                                } else {
+                                    items(managedTeamRequests, key = { it.id }) { req ->
+                                        val statusColor = when (req.statusEnum) {
+                                            JoinRequestStatus.PENDING -> WarningAmber
+                                            JoinRequestStatus.APPROVED -> PitchEmerald
+                                            JoinRequestStatus.REJECTED -> AlertCrimson
+                                        }
+                                        CosmicCard(accentBorder = statusColor.copy(alpha = 0.55f)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = req.playerName,
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        color = TextPrimary,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                    Text(
+                                                        text = "گیمرتگ: ${req.playerGamertag} • پلتفرم: ${req.platformEnum.shortLabel}",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = InfinityCyan
+                                                    )
+                                                    Text(
+                                                        text = "پست تخصصی: ${req.positionEnum.labelFa}",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = TextSecondary
+                                                    )
+                                                }
+                                                StatusBadge(req.statusEnum.labelFa, statusColor)
+                                            }
+
+                                            if (!req.note.isNullOrBlank()) {
+                                                Spacer(Modifier.height(8.dp))
+                                                Surface(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = CosmicSurface.copy(alpha = 0.7f),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Text(
+                                                        text = "توضیحات بازیکن: ${req.note}",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = TextPrimary,
+                                                        modifier = Modifier.padding(10.dp)
+                                                    )
+                                                }
+                                            }
+
+                                            Spacer(Modifier.height(10.dp))
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                if (req.statusEnum == JoinRequestStatus.PENDING) {
+                                                    Button(
+                                                        onClick = {
+                                                            onRespondToJoinRequest(req, managedTeam, true, managedTeamPlayers)
+                                                        },
+                                                        enabled = !isBusy,
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        colors = ButtonDefaults.buttonColors(containerColor = PitchEmerald, contentColor = Color.Black),
+                                                        modifier = Modifier.weight(1f)
+                                                    ) {
+                                                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                        Spacer(Modifier.width(4.dp))
+                                                        Text("تأیید عضویت", fontWeight = FontWeight.Bold)
+                                                    }
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            onRespondToJoinRequest(req, managedTeam, false, managedTeamPlayers)
+                                                        },
+                                                        enabled = !isBusy,
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = AlertCrimson),
+                                                        border = BorderStroke(1.dp, AlertCrimson.copy(alpha = 0.6f))
+                                                    ) {
+                                                        Text("رد")
+                                                    }
+                                                }
+
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        contractPrefillPlayer = ContractPrefillData(
+                                                            playerUserId = req.playerUserId,
+                                                            playerName = req.playerName,
+                                                            playerGamertag = req.playerGamertag,
+                                                            platform = req.platformEnum,
+                                                            position = req.positionEnum
+                                                        )
+                                                        showSendContractDialogForTeam = managedTeam
+                                                    },
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ChampionGold),
+                                                    border = BorderStroke(1.dp, ChampionGold.copy(alpha = 0.6f))
+                                                ) {
+                                                    Icon(Icons.Rounded.Assignment, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("فرم قرارداد")
+                                                }
+
+                                                if (req.playerUserId.isNotBlank()) {
+                                                    IconButton(
+                                                        onClick = {
+                                                            managerMessagingThread = PlayerThreadSummary(
+                                                                playerUserId = req.playerUserId,
+                                                                playerName = req.playerName,
+                                                                playerGamertag = req.playerGamertag,
+                                                                lastMessage = "",
+                                                                messageCount = 0
+                                                            )
+                                                        }
+                                                    ) {
+                                                        Icon(Icons.Rounded.Chat, contentDescription = "پیام به بازیکن", tint = InfinityCyan)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            2 -> {
+                                // Contract System & Sent Contracts Tracker
+                                item {
+                                    CosmicCard(accentBorder = ChampionGold.copy(alpha = 0.55f)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "سیستم قرارداد باشگاه ${managedTeam.name}",
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    color = ChampionGold,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Text(
+                                                    text = "فرم قرارداد رسمی شامل نام تیم، نام بازیکن، گیمرتگ، مدت و شرایط قرارداد را ارسال و وضعیت امضای آن را پیگیری کنید.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = TextSecondary
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.height(12.dp))
+                                        Button(
+                                            onClick = {
+                                                contractPrefillPlayer = null
+                                                showSendContractDialogForTeam = managedTeam
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = ChampionGold, contentColor = Color.Black),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("manager_open_send_contract_button")
+                                        ) {
+                                            Icon(Icons.Rounded.Assignment, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(8.dp))
+                                            Text("ارسال فرم قرارداد جدید برای بازیکن", fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+
+                                if (managedTeamContracts.isEmpty()) {
+                                    item {
+                                        EmptyStatePanel(
+                                            icon = Icons.Rounded.Description,
+                                            title = "هنوز قراردادی ارسال نشده است",
+                                            message = "با کلیک روی «ارسال فرم قرارداد جدید»، اولین قرارداد رسمی تیم خود را برای بازیکن مورد نظر ارسال کنید."
+                                        )
+                                    }
+                                } else {
+                                    items(managedTeamContracts, key = { it.id }) { contract ->
+                                        val statusColor = when (contract.statusEnum) {
+                                            ContractStatus.PENDING -> WarningAmber
+                                            ContractStatus.ACCEPTED -> PitchEmerald
+                                            ContractStatus.REJECTED -> AlertCrimson
+                                        }
+                                        CosmicCard(
+                                            onClick = { inspectingContract = contract },
+                                            accentBorder = statusColor.copy(alpha = 0.55f)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "${contract.playerName} (${contract.playerGamertag})",
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        color = TextPrimary,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                    Text(
+                                                        text = "مدت قرارداد: ${contract.durationText} • پست: ${contract.positionEnum.labelFa}",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = InfinityCyan
+                                                    )
+                                                }
+                                                StatusBadge(contract.statusEnum.labelFa, statusColor)
+                                            }
+                                            Spacer(Modifier.height(6.dp))
+                                            Text(
+                                                text = "شرایط: ${contract.termsText}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = TextSecondary,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            3 -> {
+                                // Player Messages Inbox for Team Manager
+                                if (playerThreads.isEmpty()) {
+                                    item {
+                                        EmptyStatePanel(
+                                            icon = Icons.Rounded.Forum,
+                                            title = "پیامی از سوی بازیکنان دریافت نشده است",
+                                            message = "وقتی بازیکنان از پروفایل تیم به شما پیام بدهند، گفتگوها در این بخش نمایش داده می‌شوند. همچنین می‌توانید از بخش درخواست‌های عضویت به بازیکنان پیام بدهید."
+                                        )
+                                    }
+                                } else {
+                                    items(playerThreads, key = { it.playerUserId }) { thread ->
+                                        CosmicCard(
+                                            onClick = { managerMessagingThread = thread },
+                                            accentBorder = InfinityCyan.copy(alpha = 0.45f)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = thread.playerName,
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        color = TextPrimary,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                    if (thread.playerGamertag.isNotBlank()) {
+                                                        Text(
+                                                            text = "گیمرتگ: ${thread.playerGamertag}",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = InfinityCyan
+                                                        )
+                                                    }
+                                                    Spacer(Modifier.height(4.dp))
+                                                    Text(
+                                                        text = thread.lastMessage,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = TextSecondary,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                FilledTonalButton(
+                                                    onClick = { managerMessagingThread = thread },
+                                                    shape = RoundedCornerShape(10.dp)
+                                                ) {
+                                                    Icon(Icons.Rounded.Reply, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("پاسخ (${thread.messageCount.toFa()})")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -151,7 +761,7 @@ fun TeamsScreen(
         ExtendedFloatingActionButton(
             onClick = onOpenRegisterTeam,
             containerColor = TmRoyalBlue,
-            contentColor = androidx.compose.ui.graphics.Color.White,
+            contentColor = Color.White,
             icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
             text = { Text("ثبت تیم جدید", fontWeight = FontWeight.Bold) },
             modifier = Modifier
@@ -160,6 +770,175 @@ fun TeamsScreen(
                 .testTag("register_team_fab")
         )
     }
+
+    // --- DIALOGS ---
+
+    // 1. Player sending Join Request to an active team
+    requestingJoinTeam?.let { targetTeam ->
+        SendJoinRequestDialog(
+            teamName = targetTeam.name,
+            isBusy = isBusy,
+            onDismiss = { requestingJoinTeam = null },
+            onSubmit = { pos, note ->
+                onSubmitJoinRequest(targetTeam, pos, note)
+                requestingJoinTeam = null
+            }
+        )
+    }
+
+    // 2. Player messaging a team manager
+    messagingManagerTeam?.let { targetTeam ->
+        val conversation = remember(clubMessages, targetTeam.id, currentUserId) {
+            clubMessages.filter {
+                it.teamId == targetTeam.id &&
+                    (it.playerUserId == currentUserId || it.senderId == currentUserId)
+            }
+        }
+        TeamConversationDialog(
+            title = "گفتگو با مدیر تیم ${targetTeam.name}",
+            subtitle = "مدیر تیم: ${targetTeam.managerName}",
+            currentUserId = currentUserId,
+            messages = conversation,
+            isBusy = isBusy,
+            onDismiss = { messagingManagerTeam = null },
+            onSendMessage = { text ->
+                onSendClubMessage(
+                    targetTeam,
+                    currentUserId,
+                    playerFullName,
+                    playerGamertag,
+                    text
+                )
+            }
+        )
+    }
+
+    // 3. Team Manager messaging a specific player
+    val currentManaged = activeManagedTeam
+    if (managerMessagingThread != null && currentManaged != null && currentManaged.managerId == currentUserId) {
+        val thread = managerMessagingThread!!
+        val conversation = remember(clubMessages, currentManaged.id, thread.playerUserId) {
+            clubMessages.filter {
+                it.teamId == currentManaged.id &&
+                    (it.playerUserId == thread.playerUserId || it.senderId == thread.playerUserId)
+            }
+        }
+        TeamConversationDialog(
+            title = "گفتگو با بازیکن • ${currentManaged.name}",
+            subtitle = "${thread.playerName} (${thread.playerGamertag})",
+            currentUserId = currentUserId,
+            messages = conversation,
+            isBusy = isBusy,
+            onDismiss = { managerMessagingThread = null },
+            onSendMessage = { text ->
+                onSendClubMessage(
+                    currentManaged,
+                    thread.playerUserId,
+                    thread.playerName,
+                    thread.playerGamertag,
+                    text
+                )
+            }
+        )
+    }
+
+    // 4. Team Manager sending a Contract Form to a player
+    showSendContractDialogForTeam?.let { managerTeam ->
+        if (managerTeam.managerId == currentUserId) {
+            val prefill = contractPrefillPlayer
+            SendContractFormDialog(
+                team = managerTeam,
+                initialPlayerUserId = prefill?.playerUserId.orEmpty(),
+                initialPlayerName = prefill?.playerName.orEmpty(),
+                initialPlayerGamertag = prefill?.playerGamertag.orEmpty(),
+                initialPlatform = prefill?.platform ?: managerTeam.platformEnum.let {
+                    if (it == PlatformType.CROSSPLAY) PlatformType.PS5 else it
+                },
+                initialPosition = prefill?.position ?: PlayerPosition.MID,
+                isBusy = isBusy,
+                onDismiss = {
+                    showSendContractDialogForTeam = null
+                    contractPrefillPlayer = null
+                },
+                onSubmit = { pUid, pName, pTag, plat, pos, dur, terms, desc ->
+                    onSendContractOffer(managerTeam, pUid, pName, pTag, plat, pos, dur, terms, desc)
+                    showSendContractDialogForTeam = null
+                    contractPrefillPlayer = null
+                }
+            )
+        }
+    }
+
+    // 5. Inspecting a Contract
+    inspectingContract?.let { contract ->
+        ContractDetailDialog(
+            contract = contract,
+            isPlayerRecipient = contract.playerUserId == currentUserId ||
+                (playerGamertag.isNotBlank() && contract.playerGamertag.equals(playerGamertag, ignoreCase = true)),
+            isBusy = isBusy,
+            onDismiss = { inspectingContract = null },
+            onAccept = {
+                onRespondToContract(contract, true)
+                inspectingContract = null
+            },
+            onReject = {
+                onRespondToContract(contract, false)
+                inspectingContract = null
+            }
+        )
+    }
+}
+
+private data class PlayerThreadSummary(
+    val playerUserId: String,
+    val playerName: String,
+    val playerGamertag: String,
+    val lastMessage: String,
+    val messageCount: Int
+)
+
+private data class ContractPrefillData(
+    val playerUserId: String,
+    val playerName: String,
+    val playerGamertag: String,
+    val platform: PlatformType,
+    val position: PlayerPosition
+)
+
+@Composable
+private fun ManagerSubTabChip(
+    title: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    badgeCount: Int,
+    onClick: () -> Unit
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = title,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                )
+                if (badgeCount > 0) {
+                    Spacer(Modifier.width(6.dp))
+                    Badge(containerColor = ChampionGold, contentColor = Color.Black) {
+                        Text(badgeCount.toFa())
+                    }
+                }
+            }
+        },
+        leadingIcon = {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+        },
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = TmRoyalBlue.copy(alpha = 0.28f),
+            selectedLabelColor = InfinityCyan,
+            selectedLeadingIconColor = InfinityCyan
+        )
+    )
 }
 
 @Composable
@@ -169,9 +948,14 @@ private fun TeamCardItem(
     groupName: String?,
     actualPlayerCount: Int,
     isManagerView: Boolean,
+    isOwnTeam: Boolean,
+    myJoinRequest: TeamJoinRequest?,
     onClick: () -> Unit,
     onEdit: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onRequestJoin: () -> Unit,
+    onMessageManager: () -> Unit,
+    onOpenManagerPanel: () -> Unit
 ) {
     CosmicCard(
         onClick = onClick,
@@ -231,10 +1015,22 @@ private fun TeamCardItem(
                     }
                 }
             }
-            StatusBadge(
-                text = team.statusEnum.labelFa,
-                color = teamStatusColor(team.statusEnum)
-            )
+            if (myJoinRequest != null && !isManagerView) {
+                val reqColor = when (myJoinRequest.statusEnum) {
+                    JoinRequestStatus.PENDING -> WarningAmber
+                    JoinRequestStatus.APPROVED -> PitchEmerald
+                    JoinRequestStatus.REJECTED -> AlertCrimson
+                }
+                StatusBadge(
+                    text = myJoinRequest.statusEnum.labelFa,
+                    color = reqColor
+                )
+            } else {
+                StatusBadge(
+                    text = team.statusEnum.labelFa,
+                    color = teamStatusColor(team.statusEnum)
+                )
+            }
         }
 
         if (isManagerView && !team.reviewNote.isNullOrBlank()) {
@@ -265,8 +1061,8 @@ private fun TeamCardItem(
             }
         }
 
+        Spacer(Modifier.height(10.dp))
         if (isManagerView) {
-            Spacer(Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -278,7 +1074,7 @@ private fun TeamCardItem(
                 ) {
                     Icon(Icons.Rounded.People, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("بازیکنان")
+                    Text("لیست بازیکنان")
                 }
                 if (team.statusEnum != TeamStatus.REJECTED) {
                     Button(
@@ -291,12 +1087,70 @@ private fun TeamCardItem(
                     ) {
                         Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(if (team.statusEnum == TeamStatus.NEEDS_CORRECTION) "اصلاح و ارسال" else "ویرایش")
+                        Text(if (team.statusEnum == TeamStatus.NEEDS_CORRECTION) "اصلاح مشخصات" else "ویرایش مشخصات تیم")
                     }
                 }
                 if (team.statusEnum == TeamStatus.PENDING || team.statusEnum == TeamStatus.REJECTED) {
                     IconButton(onClick = onDelete) {
                         Icon(Icons.Rounded.DeleteOutline, contentDescription = "حذف تیم", tint = AlertCrimson)
+                    }
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onClick,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("پروفایل تیم", style = MaterialTheme.typography.labelMedium)
+                }
+                if (!isOwnTeam) {
+                    OutlinedButton(
+                        onClick = onMessageManager,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = InfinityCyan),
+                        border = BorderStroke(1.dp, InfinityCyan.copy(alpha = 0.5f)),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("پیام به مدیر", style = MaterialTheme.typography.labelMedium)
+                    }
+                    Button(
+                        onClick = onRequestJoin,
+                        enabled = myJoinRequest == null || myJoinRequest.statusEnum == JoinRequestStatus.REJECTED,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = PitchEmerald, contentColor = Color.Black),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = when (myJoinRequest?.statusEnum) {
+                                JoinRequestStatus.PENDING -> "در انتظار"
+                                JoinRequestStatus.APPROVED -> "عضو شدید"
+                                else -> "درخواست عضویت"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                } else {
+                    Button(
+                        onClick = onOpenManagerPanel,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = PitchEmerald, contentColor = Color.Black),
+                        modifier = Modifier.weight(1.4f)
+                    ) {
+                        Icon(Icons.Rounded.ManageAccounts, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("پنل مدیریت تیم من", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                     }
                 }
             }

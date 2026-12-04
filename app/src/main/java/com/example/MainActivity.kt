@@ -101,7 +101,11 @@ private fun AppRoot() {
                 currentUserEmail = user.email,
                 currentUserUsername = user.username,
                 currentUserPhone = user.phone,
-                currentUserDisplayName = user.displayName
+                currentUserDisplayName = user.displayName,
+                currentUserFirstName = user.firstName,
+                currentUserLastName = user.lastName,
+                currentUserGamertag = user.gamertag,
+                currentUserPlatform = user.platform
             )
         }
     }
@@ -114,7 +118,11 @@ private fun AuthenticatedShell(
     currentUserEmail: String,
     currentUserUsername: String,
     currentUserPhone: String,
-    currentUserDisplayName: String
+    currentUserDisplayName: String,
+    currentUserFirstName: String,
+    currentUserLastName: String,
+    currentUserGamertag: String,
+    currentUserPlatform: String
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -130,7 +138,11 @@ private fun AuthenticatedShell(
                     currentUserEmail = currentUserEmail,
                     currentUserUsername = currentUserUsername,
                     currentUserPhone = currentUserPhone,
-                    currentUserDisplayName = currentUserDisplayName
+                    currentUserDisplayName = currentUserDisplayName,
+                    currentUserFirstName = currentUserFirstName,
+                    currentUserLastName = currentUserLastName,
+                    currentUserGamertag = currentUserGamertag,
+                    currentUserPlatform = currentUserPlatform
                 )
             }
         }
@@ -144,6 +156,9 @@ private fun AuthenticatedShell(
     val myTeamsState by viewModel.myTeamsState.collectAsStateWithLifecycle()
     val adminTeamsState by viewModel.adminAllTeamsState.collectAsStateWithLifecycle()
     val playersState by viewModel.playersState.collectAsStateWithLifecycle()
+    val joinRequestsState by viewModel.joinRequestsState.collectAsStateWithLifecycle()
+    val playerContractsState by viewModel.playerContractsState.collectAsStateWithLifecycle()
+    val clubMessagesState by viewModel.clubMessagesState.collectAsStateWithLifecycle()
     val matchesState by viewModel.matchesState.collectAsStateWithLifecycle()
     val announcementsState by viewModel.announcementsState.collectAsStateWithLifecycle()
     val notificationsState by viewModel.notificationsState.collectAsStateWithLifecycle()
@@ -163,6 +178,9 @@ private fun AuthenticatedShell(
     val myTeams = (myTeamsState as? UiState.Success)?.data.orEmpty()
     val adminAllTeams = (adminTeamsState as? UiState.Success)?.data.orEmpty()
     val players = (playersState as? UiState.Success)?.data.orEmpty()
+    val joinRequests = (joinRequestsState as? UiState.Success)?.data.orEmpty()
+    val playerContracts = (playerContractsState as? UiState.Success)?.data.orEmpty()
+    val clubMessages = (clubMessagesState as? UiState.Success)?.data.orEmpty()
     val matches = (matchesState as? UiState.Success)?.data.orEmpty()
     val announcements = (announcementsState as? UiState.Success)?.data.orEmpty()
     val notifications = (notificationsState as? UiState.Success)?.data.orEmpty()
@@ -170,6 +188,7 @@ private fun AuthenticatedShell(
 
     var currentDest by remember { mutableStateOf(PrimaryDestination.HOME) }
     var superleagueInitialTab by remember { mutableStateOf(SuperleagueTab.STANDINGS) }
+    var teamsInitialTab by remember { mutableIntStateOf(0) }
     var overlay by remember { mutableStateOf(OverlayScreen.NONE) }
 
     var showRegisterTeamDialog by remember { mutableStateOf(false) }
@@ -196,11 +215,23 @@ private fun AuthenticatedShell(
         seasons.filter { it.isRegistrationAvailable }
     }
 
-    val inspectingTeam = remember(inspectingTeamId, approvedTeams, myTeams, adminAllTeams) {
+    val allKnownTeams = remember(approvedTeams, myTeams, adminAllTeams) {
+        (adminAllTeams + myTeams + approvedTeams).distinctBy { it.id }
+    }
+
+    val inspectingTeam = remember(inspectingTeamId, allKnownTeams) {
         val id = inspectingTeamId ?: return@remember null
-        adminAllTeams.firstOrNull { it.id == id }
-            ?: myTeams.firstOrNull { it.id == id }
-            ?: approvedTeams.firstOrNull { it.id == id }
+        allKnownTeams.firstOrNull { it.id == id }
+    }
+
+    val effectiveUserFullName = remember(userProfile, currentUserFirstName, currentUserLastName, currentUserDisplayName) {
+        userProfile?.fullName?.ifBlank {
+            listOf(currentUserFirstName, currentUserLastName).filter { it.isNotBlank() }.joinToString(" ")
+                .ifBlank { currentUserDisplayName.ifBlank { "بازیکن" } }
+        } ?: currentUserDisplayName.ifBlank { "بازیکن" }
+    }
+    val effectiveUserGamertag = remember(userProfile, currentUserGamertag) {
+        userProfile?.effectiveGamertag?.ifBlank { currentUserGamertag } ?: currentUserGamertag
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize().background(CosmicVoid)) {
@@ -302,7 +333,10 @@ private fun AuthenticatedShell(
                             val selected = currentDest == dest
                             NavigationBarItem(
                                 selected = selected,
-                                onClick = { currentDest = dest },
+                                onClick = {
+                                    if (dest == PrimaryDestination.TEAMS) teamsInitialTab = 0
+                                    currentDest = dest
+                                },
                                 icon = {
                                     Icon(
                                         imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
@@ -339,7 +373,10 @@ private fun AuthenticatedShell(
                             val selected = currentDest == dest
                             NavigationRailItem(
                                 selected = selected,
-                                onClick = { currentDest = dest },
+                                onClick = {
+                                    if (dest == PrimaryDestination.TEAMS) teamsInitialTab = 0
+                                    currentDest = dest
+                                },
                                 icon = {
                                     Icon(
                                         imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
@@ -409,7 +446,10 @@ private fun AuthenticatedShell(
                                         superleagueInitialTab = SuperleagueTab.MATCHES
                                         currentDest = PrimaryDestination.EVENTS
                                     },
-                                    onNavigateToTeams = { currentDest = PrimaryDestination.TEAMS },
+                                    onNavigateToTeams = {
+                                        teamsInitialTab = 0
+                                        currentDest = PrimaryDestination.TEAMS
+                                    },
                                     onNavigateToNews = { currentDest = PrimaryDestination.NEWS },
                                     onNavigateToAdmin = {
                                         if (isAdmin) overlay = OverlayScreen.ADMIN_DASHBOARD
@@ -440,11 +480,18 @@ private fun AuthenticatedShell(
                                 )
 
                                 PrimaryDestination.TEAMS -> TeamsScreen(
+                                    currentUserId = currentUserId,
+                                    userProfile = userProfile,
                                     seasons = seasons,
                                     groups = groups,
                                     approvedTeams = approvedTeams,
                                     myTeams = myTeams,
                                     allPlayers = players,
+                                    joinRequests = joinRequests,
+                                    playerContracts = playerContracts,
+                                    clubMessages = clubMessages,
+                                    isBusy = isBusy,
+                                    initialTab = teamsInitialTab,
                                     onOpenRegisterTeam = {
                                         editingTeam = null
                                         showRegisterTeamDialog = true
@@ -454,7 +501,47 @@ private fun AuthenticatedShell(
                                         showRegisterTeamDialog = true
                                     },
                                     onDeleteTeam = { viewModel.deleteTeam(it) },
-                                    onTeamClick = { inspectingTeamId = it.id }
+                                    onTeamClick = { inspectingTeamId = it.id },
+                                    onSubmitJoinRequest = { team, pos, note ->
+                                        viewModel.submitTeamJoinRequest(team, pos, note)
+                                    },
+                                    onRespondToJoinRequest = { req, team, approve, teamPlayers ->
+                                        val newStatus = if (approve) JoinRequestStatus.APPROVED else JoinRequestStatus.REJECTED
+                                        viewModel.respondToJoinRequestByManager(req, team, newStatus, teamPlayers)
+                                    },
+                                    onSendContractOffer = { team, pUid, pName, pTag, plat, pos, dur, terms, desc ->
+                                        viewModel.sendContractOfferByManager(
+                                            team = team,
+                                            playerUserId = pUid,
+                                            playerName = pName,
+                                            playerGamertag = pTag,
+                                            playerPlatform = plat,
+                                            position = pos,
+                                            durationText = dur,
+                                            termsText = terms,
+                                            description = desc
+                                        )
+                                    },
+                                    onRespondToContract = { contract, accept ->
+                                        val newStatus = if (accept) ContractStatus.ACCEPTED else ContractStatus.REJECTED
+                                        val contractTeam = allKnownTeams.firstOrNull { it.id == contract.teamId }
+                                        val contractTeamPlayers = players.filter { it.teamId == contract.teamId }
+                                        viewModel.respondToContractByPlayer(
+                                            contract = contract,
+                                            newStatus = newStatus,
+                                            team = contractTeam,
+                                            existingTeamPlayers = contractTeamPlayers
+                                        )
+                                    },
+                                    onSendClubMessage = { team, targetUid, targetName, targetTag, msg ->
+                                        viewModel.sendClubMessage(
+                                            team = team,
+                                            targetPlayerUserId = targetUid,
+                                            targetPlayerName = targetName,
+                                            targetPlayerGamertag = targetTag,
+                                            messageText = msg
+                                        )
+                                    }
                                 )
 
                                 PrimaryDestination.NEWS -> NewsScreen(
@@ -465,19 +552,62 @@ private fun AuthenticatedShell(
                                 )
 
                                 PrimaryDestination.ACCOUNT -> AccountScreen(
+                                    currentUserId = currentUserId,
                                     userProfile = userProfile,
                                     userEmail = currentUserEmail,
                                     userUsername = currentUserUsername,
                                     userPhone = currentUserPhone,
+                                    userFirstNameFallback = currentUserFirstName,
+                                    userLastNameFallback = currentUserLastName,
+                                    userGamertagFallback = currentUserGamertag,
+                                    userPlatformFallback = currentUserPlatform,
                                     isAdmin = isAdmin,
+                                    approvedTeams = approvedTeams,
                                     myTeams = myTeams,
+                                    seasons = seasons,
+                                    joinRequests = joinRequests,
+                                    playerContracts = playerContracts,
+                                    clubMessages = clubMessages,
                                     unreadNotifications = unreadCount,
                                     isBusy = isBusy,
-                                    onSaveProfile = { name, ea, contact ->
-                                        viewModel.updateProfile(name, ea, contact)
+                                    onSaveProfile = { first, last, tag, plat, contact ->
+                                        viewModel.updateProfile(
+                                            firstName = first,
+                                            lastName = last,
+                                            gamertag = tag,
+                                            platform = plat,
+                                            contactHandle = contact
+                                        )
+                                    },
+                                    onInspectTeam = { inspectingTeamId = it.id },
+                                    onSubmitJoinRequest = { team, pos, note ->
+                                        viewModel.submitTeamJoinRequest(team, pos, note)
+                                    },
+                                    onSendClubMessage = { team, targetUid, targetName, targetTag, msg ->
+                                        viewModel.sendClubMessage(
+                                            team = team,
+                                            targetPlayerUserId = targetUid,
+                                            targetPlayerName = targetName,
+                                            targetPlayerGamertag = targetTag,
+                                            messageText = msg
+                                        )
+                                    },
+                                    onRespondToContract = { contract, accept ->
+                                        val newStatus = if (accept) ContractStatus.ACCEPTED else ContractStatus.REJECTED
+                                        val contractTeam = allKnownTeams.firstOrNull { it.id == contract.teamId }
+                                        val contractTeamPlayers = players.filter { it.teamId == contract.teamId }
+                                        viewModel.respondToContractByPlayer(
+                                            contract = contract,
+                                            newStatus = newStatus,
+                                            team = contractTeam,
+                                            existingTeamPlayers = contractTeamPlayers
+                                        )
                                     },
                                     onOpenNotifications = { overlay = OverlayScreen.NOTIFICATIONS },
-                                    onOpenMyTeams = { currentDest = PrimaryDestination.TEAMS },
+                                    onOpenTeamManagerPanel = {
+                                        teamsInitialTab = 1
+                                        currentDest = PrimaryDestination.TEAMS
+                                    },
                                     onOpenAdminDashboard = { overlay = OverlayScreen.ADMIN_DASHBOARD },
                                     onSignOut = {
                                         scope.launch {
@@ -526,12 +656,21 @@ private fun AuthenticatedShell(
         val seasonName = seasons.firstOrNull { it.id == team.seasonId }?.name ?: "TMPROCLUBS"
         val groupName = groups.firstOrNull { it.id == team.groupId }?.name
         val canManageRoster = isAdmin || (team.managerId == currentUserId && team.statusEnum != TeamStatus.REJECTED)
+        val myJoinReq = joinRequests.firstOrNull { it.teamId == team.id && it.playerUserId == currentUserId }
+        val teamConversation = clubMessages.filter {
+            it.teamId == team.id &&
+                (it.playerUserId == currentUserId || it.senderId == currentUserId)
+        }
+
         TeamDetailDialog(
             team = team,
             seasonName = seasonName,
             groupName = groupName,
             players = teamPlayers,
             canManageRoster = canManageRoster,
+            currentUserId = currentUserId,
+            existingJoinRequest = myJoinReq,
+            teamMessages = teamConversation,
             isBusy = isBusy,
             onDismiss = { inspectingTeamId = null },
             onAddPlayer = { fullName, gamertag, pos, num, role ->
@@ -542,6 +681,18 @@ private fun AuthenticatedShell(
             },
             onRemovePlayer = { player ->
                 viewModel.removePlayer(team, player, teamPlayers.size)
+            },
+            onSendJoinRequest = { pos, note ->
+                viewModel.submitTeamJoinRequest(team, pos, note)
+            },
+            onSendMessageToManager = { text ->
+                viewModel.sendClubMessage(
+                    team = team,
+                    targetPlayerUserId = currentUserId,
+                    targetPlayerName = effectiveUserFullName,
+                    targetPlayerGamertag = effectiveUserGamertag,
+                    messageText = text
+                )
             }
         )
     }

@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.SubcomposeAsyncImage
 import com.example.R
 import com.example.data.*
 import com.example.ui.components.*
@@ -100,7 +101,7 @@ fun HomeScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            // Official TMPROCLUBS Masthead
+            // Official TMPROCLUBS Masthead + Optional Admin-Uploaded Hero Banner Image
             item {
                 PlatformMasthead(
                     config = platformHomeConfig,
@@ -306,7 +307,7 @@ fun HomeScreen(
                         }
                         item {
                             QuickShortcutChip(
-                                label = "تیم‌های من (${myTeams.size.toFa()})",
+                                label = "تیم‌ها و باشگاه‌ها",
                                 icon = Icons.Rounded.Groups,
                                 color = PitchEmerald,
                                 onClick = onNavigateToTeams,
@@ -340,61 +341,63 @@ fun HomeScreen(
             }
 
             // Active & Open Registration Events Section
-            item {
-                SectionHeader(
-                    title = "رویدادهای فعال و در حال ثبت‌نام",
-                    subtitle = "رقابت‌های جاری در پلتفرم TMPROCLUBS",
-                    actionText = if (seasons.isNotEmpty()) "همه رویدادها" else null,
-                    onActionClick = if (seasons.isNotEmpty()) onNavigateToStandings else null
-                )
-            }
-
-            if (activeAndOpenEvents.isEmpty()) {
+            if (platformHomeConfig.showActiveEventsSection) {
                 item {
-                    EmptyStatePanel(
-                        icon = Icons.Rounded.EmojiEvents,
-                        title = "در حال حاضر رویداد فعالی باز نیست",
-                        message = if (isAdmin) {
-                            "از بخش پنل مدیریت می‌توانید لیگ، جام حذفی، تورنمنت یا رویداد ثبت‌نام جدید ایجاد کنید."
-                        } else {
-                            "به محض انتشار رقابت جدید توسط مدیریت TMPROCLUBS، جزئیات آن در اینجا نمایش داده می‌شود."
-                        },
-                        actionLabel = if (isAdmin) "ساخت رویداد در پنل مدیریت" else null,
-                        onActionClick = if (isAdmin) onNavigateToAdmin else null
+                    SectionHeader(
+                        title = "رویدادهای فعال و در حال ثبت‌نام",
+                        subtitle = "رقابت‌های جاری در پلتفرم TMPROCLUBS",
+                        actionText = if (seasons.isNotEmpty()) "همه رویدادها" else null,
+                        onActionClick = if (seasons.isNotEmpty()) onNavigateToStandings else null
                     )
                 }
-            } else if (isWideScreen) {
-                items(activeAndOpenEvents.chunked(2)) { pair ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        pair.forEach { ev ->
-                            EventPlatformCard(
-                                event = ev,
-                                approvedTeamCount = approvedTeams.count { it.seasonId == ev.id },
-                                onClick = { onSelectEvent(ev) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        if (pair.size == 1) {
-                            Spacer(Modifier.weight(1f))
+
+                if (activeAndOpenEvents.isEmpty()) {
+                    item {
+                        EmptyStatePanel(
+                            icon = Icons.Rounded.EmojiEvents,
+                            title = "در حال حاضر رویداد فعالی باز نیست",
+                            message = if (isAdmin) {
+                                "از بخش پنل مدیریت می‌توانید لیگ، جام حذفی، تورنمنت یا رویداد ثبت‌نام جدید ایجاد کنید."
+                            } else {
+                                "به محض انتشار رقابت جدید توسط مدیریت TMPROCLUBS، جزئیات آن در اینجا نمایش داده می‌شود."
+                            },
+                            actionLabel = if (isAdmin) "ساخت رویداد در پنل مدیریت" else null,
+                            onActionClick = if (isAdmin) onNavigateToAdmin else null
+                        )
+                    }
+                } else if (isWideScreen) {
+                    items(activeAndOpenEvents.chunked(2)) { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            pair.forEach { ev ->
+                                EventPlatformCard(
+                                    event = ev,
+                                    approvedTeamCount = approvedTeams.count { it.seasonId == ev.id },
+                                    onClick = { onSelectEvent(ev) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (pair.size == 1) {
+                                Spacer(Modifier.weight(1f))
+                            }
                         }
                     }
-                }
-            } else {
-                items(activeAndOpenEvents, key = { it.id }) { ev ->
-                    EventPlatformCard(
-                        event = ev,
-                        approvedTeamCount = approvedTeams.count { it.seasonId == ev.id },
-                        onClick = { onSelectEvent(ev) },
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                } else {
+                    items(activeAndOpenEvents, key = { it.id }) { ev ->
+                        EventPlatformCard(
+                            event = ev,
+                            approvedTeamCount = approvedTeams.count { it.seasonId == ev.id },
+                            onClick = { onSelectEvent(ev) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             }
 
             // Upcoming & Archived Events
-            if (upcomingAndArchivedEvents.isNotEmpty()) {
+            if (platformHomeConfig.showUpcomingEventsSection && upcomingAndArchivedEvents.isNotEmpty()) {
                 item {
                     SectionHeader(
                         title = "رویدادهای پیش‌رو و آرشیو",
@@ -482,54 +485,107 @@ private fun PlatformMasthead(
     isAdmin: Boolean,
     onOpenAdmin: () -> Unit
 ) {
+    val bannerBitmap = remember(config.heroImageBase64) {
+        ImageUtils.decodeBase64ToImageBitmap(config.heroImageBase64)
+    }
+    val hasBanner = !config.heroImageUrl.isNullOrBlank() || bannerBitmap != null
+
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = CosmicSurface,
         border = BorderStroke(1.dp, CosmicBorder),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Image(
-                painter = painterResource(R.drawable.tm_brand_logo),
-                contentDescription = "لوگوی رسمی TMPROCLUBS",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(52.dp)
-                    .clip(RoundedCornerShape(14.dp))
-            )
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    text = config.heroTitle.ifBlank { "پلتفرم رسمی TMPROCLUBS" },
-                    style = MaterialTheme.typography.titleLarge,
-                    color = TextPrimary,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = config.heroSubtitle.ifBlank {
-                        "مرکز رسمی مدیریت لیگ‌ها، جام‌ها و رقابت‌های پروکلابز"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (isAdmin) {
-                IconButton(
-                    onClick = onOpenAdmin,
-                    modifier = Modifier.testTag("home_masthead_admin_btn")
+        Column(modifier = Modifier.fillMaxWidth()) {
+            if (hasBanner) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(175.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Tune,
-                        contentDescription = "تنظیمات صفحه اصلی و رویدادها",
-                        tint = ChampionGold
+                    if (!config.heroImageUrl.isNullOrBlank()) {
+                        SubcomposeAsyncImage(
+                            model = config.heroImageUrl,
+                            contentDescription = config.heroTitle,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                            error = {
+                                if (bannerBitmap != null) {
+                                    Image(
+                                        bitmap = bannerBitmap,
+                                        contentDescription = config.heroTitle,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
+                        )
+                    } else if (bannerBitmap != null) {
+                        Image(
+                            bitmap = bannerBitmap,
+                            contentDescription = config.heroTitle,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color.Black.copy(alpha = 0.15f),
+                                        CosmicSurface.copy(alpha = 0.92f)
+                                    )
+                                )
+                            )
                     )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.tm_brand_logo),
+                    contentDescription = "لوگوی رسمی TMPROCLUBS",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = config.heroTitle.ifBlank { "پلتفرم رسمی TMPROCLUBS" },
+                        style = MaterialTheme.typography.titleLarge,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = config.heroSubtitle.ifBlank {
+                            "مرکز رسمی مدیریت لیگ‌ها، جام‌ها و رقابت‌های پروکلابز"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (isAdmin) {
+                    IconButton(
+                        onClick = onOpenAdmin,
+                        modifier = Modifier.testTag("home_masthead_admin_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = "تنظیمات صفحه اصلی و رویدادها",
+                            tint = ChampionGold
+                        )
+                    }
                 }
             }
         }
@@ -860,7 +916,7 @@ fun EventPlatformCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "${approvedTeamCount.toFa()} / ${event.maxTeams.toFa()} تیم • ${event.platformEnum.labelFa}",
+                        text = "${approvedTeamCount.toFa()} / ${event.maxTeams.toFa()} تیم • ${event.platformEnum.shortLabel}",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
                     )
@@ -1101,7 +1157,7 @@ fun AnnouncementPreviewCard(
             text = announcement.description,
             style = MaterialTheme.typography.bodyMedium,
             color = TextSecondary,
-            maxLines = 2,
+            maxLines = 3,
             overflow = TextOverflow.Ellipsis
         )
     }

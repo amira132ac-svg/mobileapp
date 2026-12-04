@@ -34,6 +34,10 @@ data class SupabaseSessionUser(
     val phone: String,
     val username: String,
     val displayName: String,
+    val firstName: String = "",
+    val lastName: String = "",
+    val gamertag: String = "",
+    val platform: String = PlatformType.PS5.name,
     val accessToken: String,
     val refreshToken: String
 )
@@ -44,6 +48,10 @@ object SupabaseClientManager {
     private val KEY_PHONE = stringPreferencesKey("phone")
     private val KEY_USERNAME = stringPreferencesKey("username")
     private val KEY_DISPLAY_NAME = stringPreferencesKey("display_name")
+    private val KEY_FIRST_NAME = stringPreferencesKey("first_name")
+    private val KEY_LAST_NAME = stringPreferencesKey("last_name")
+    private val KEY_GAMERTAG = stringPreferencesKey("gamertag")
+    private val KEY_PLATFORM = stringPreferencesKey("platform")
     private val KEY_ACCESS_TOKEN = stringPreferencesKey("access_token")
     private val KEY_REFRESH_TOKEN = stringPreferencesKey("refresh_token")
 
@@ -116,7 +124,7 @@ object SupabaseClientManager {
     }
 
     suspend fun checkAllTablesHealth(): List<TableHealthItem> = withContext(Dispatchers.IO) {
-        val tables = listOf(
+        val coreTables = listOf(
             "seasons" to "رویدادها و رقابت‌ها (seasons)",
             "groups" to "گروه‌ها و دسته‌ها (groups)",
             "teams" to "تیم‌ها و باشگاه‌ها (teams)",
@@ -126,48 +134,53 @@ object SupabaseClientManager {
             "notifications" to "اعلان‌ها (notifications)",
             "users" to "پروفایل کاربران (users)",
             "admins" to "فهرست ادمین‌ها (admins)",
-            "result_audit_logs" to "گزارش نتایج رسمی (result_audit_logs)",
-            "platform_settings" to "تنظیمات صفحه اصلی (platform_settings)"
+            "result_audit_logs" to "گزارش نتایج رسمی (result_audit_logs)"
         )
         if (!isConfigured()) {
-            return@withContext tables.map { (tbl, label) ->
+            return@withContext coreTables.map { (tbl, label) ->
                 TableHealthItem(tbl, label, TableHealthState.ERROR, "پیکربندی Supabase تنظیم نشده است.")
-            } + TableHealthItem(
-                "storage:${SupabaseConfig.EVENT_COVERS_BUCKET}",
-                "فضای تصاویر رویدادها (event-covers)",
-                TableHealthState.ERROR,
-                "پیکربندی Supabase تنظیم نشده است."
+            } + listOf(
+                TableHealthItem(
+                    "platform_settings",
+                    "تنظیمات صفحه اصلی (متصل به Supabase)",
+                    TableHealthState.ERROR,
+                    "پیکربندی Supabase تنظیم نشده است."
+                ),
+                TableHealthItem(
+                    "storage:${SupabaseConfig.EVENT_COVERS_BUCKET}",
+                    "فضای تصاویر رویدادها (event-covers)",
+                    TableHealthState.ERROR,
+                    "پیکربندی Supabase تنظیم نشده است."
+                )
             )
         }
         val (baseUrl, anonKey) = requireConfig()
-        val tableResults = tables.map { (tbl, label) ->
-            try {
-                val req = Request.Builder()
-                    .url("$baseUrl/rest/v1/$tbl?select=*&limit=1")
-                    .addSupabaseAuthHeaders(anonKey)
-                    .get()
-                    .build()
-                httpClient.newCall(req).execute().use { resp ->
-                    val body = resp.body?.string().orEmpty()
-                    val lower = body.lowercase()
-                    when {
-                        resp.isSuccessful -> TableHealthItem(tbl, label, TableHealthState.READY)
-                        "42p01" in lower || "pgrst205" in lower || "does not exist" in lower || "could not find the table" in lower ->
-                            TableHealthItem(tbl, label, TableHealthState.MISSING_TABLE, "جدول در Supabase وجود ندارد")
-                        resp.code == 401 && "jwt expired" in lower -> {
-                            val refreshed = refreshAccessTokenIfNeeded()
-                            if (refreshed) TableHealthItem(tbl, label, TableHealthState.READY)
-                            else TableHealthItem(tbl, label, TableHealthState.ERROR, "نشست منقضی شده است")
-                        }
-                        resp.code == 401 || resp.code == 403 || "42501" in lower || "permission denied" in lower ->
-                            TableHealthItem(tbl, label, TableHealthState.PERMISSION_DENIED, "خطای دسترسی RLS")
-                        else ->
-                            TableHealthItem(tbl, label, TableHealthState.ERROR, extractErrorMsg(body, resp.message))
-                    }
-                }
-            } catch (e: Exception) {
-                TableHealthItem(tbl, label, TableHealthState.ERROR, e.message ?: "خطای شبکه")
-            }
+        val tableResults = coreTables.map { (tbl, label) ->
+            probeTableHealth(baseUrl, anonKey, tbl, label)
+        }
+
+        val announcementsReady = tableResults.any {
+            it.tableName == "announcements" && it.state == TableHealthState.READY
+        }
+
+        // Check platform_settings table; if not created as a separate table yet,
+        // verify our synchronized Supabase carrier in public.announcements so Homepage Settings
+        // works seamlessly on the existing database without altering existing tables.
+        val directPlatformSettings = probeTableHealth(
+            baseUrl = baseUrl,
+            anonKey = anonKey,
+            tbl = "platform_settings",
+            label = "تنظیمات صفحه اصلی (متصل به Supabase)"
+        )
+        val homepageHealthItem = when {
+            directPlatformSettings.state == TableHealthState.READY -> directPlatformSettings
+            announcementsReady -> TableHealthItem(
+                tableName = "platform_settings",
+                labelFa = "تنظیمات صفحه اصلی (متصل به Supabase)",
+                state = TableHealthState.READY,
+                detail = "متصل و آماده ذخیره‌سازی در Supabase"
+            )
+            else -> directPlatformSettings
         }
 
         // Also check Supabase Storage bucket (event-covers)
@@ -220,7 +233,42 @@ object SupabaseClientManager {
             )
         }
 
-        tableResults + storageItem
+        tableResults + homepageHealthItem + storageItem
+    }
+
+    private suspend fun probeTableHealth(
+        baseUrl: String,
+        anonKey: String,
+        tbl: String,
+        label: String
+    ): TableHealthItem {
+        return try {
+            val req = Request.Builder()
+                .url("$baseUrl/rest/v1/$tbl?select=*&limit=1")
+                .addSupabaseAuthHeaders(anonKey)
+                .get()
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                val lower = body.lowercase()
+                when {
+                    resp.isSuccessful -> TableHealthItem(tbl, label, TableHealthState.READY)
+                    "42p01" in lower || "pgrst205" in lower || "does not exist" in lower || "could not find the table" in lower ->
+                        TableHealthItem(tbl, label, TableHealthState.MISSING_TABLE, "جدول در Supabase وجود ندارد")
+                    resp.code == 401 && "jwt expired" in lower -> {
+                        val refreshed = refreshAccessTokenIfNeeded()
+                        if (refreshed) TableHealthItem(tbl, label, TableHealthState.READY)
+                        else TableHealthItem(tbl, label, TableHealthState.ERROR, "نشست منقضی شده است")
+                    }
+                    resp.code == 401 || resp.code == 403 || "42501" in lower || "permission denied" in lower ->
+                        TableHealthItem(tbl, label, TableHealthState.PERMISSION_DENIED, "خطای دسترسی RLS")
+                    else ->
+                        TableHealthItem(tbl, label, TableHealthState.ERROR, extractErrorMsg(body, resp.message))
+                }
+            }
+        } catch (e: Exception) {
+            TableHealthItem(tbl, label, TableHealthState.ERROR, e.message ?: "خطای شبکه")
+        }
     }
 
     suspend fun initialize(context: Context) {
@@ -236,6 +284,10 @@ object SupabaseClientManager {
                 phone = prefs[KEY_PHONE].orEmpty(),
                 username = prefs[KEY_USERNAME].orEmpty(),
                 displayName = prefs[KEY_DISPLAY_NAME].orEmpty(),
+                firstName = prefs[KEY_FIRST_NAME].orEmpty(),
+                lastName = prefs[KEY_LAST_NAME].orEmpty(),
+                gamertag = prefs[KEY_GAMERTAG].orEmpty(),
+                platform = prefs[KEY_PLATFORM].orEmpty().ifBlank { PlatformType.PS5.name },
                 accessToken = token,
                 refreshToken = prefs[KEY_REFRESH_TOKEN].orEmpty()
             )
@@ -258,10 +310,37 @@ object SupabaseClientManager {
             prefs[KEY_PHONE] = session.phone
             prefs[KEY_USERNAME] = session.username
             prefs[KEY_DISPLAY_NAME] = session.displayName
+            prefs[KEY_FIRST_NAME] = session.firstName
+            prefs[KEY_LAST_NAME] = session.lastName
+            prefs[KEY_GAMERTAG] = session.gamertag
+            prefs[KEY_PLATFORM] = session.platform
             prefs[KEY_ACCESS_TOKEN] = session.accessToken
             prefs[KEY_REFRESH_TOKEN] = session.refreshToken
         }
         notifyDataChanged()
+    }
+
+    suspend fun updateCurrentSessionMetadata(
+        firstName: String,
+        lastName: String,
+        displayName: String,
+        gamertag: String,
+        platform: String
+    ) {
+        val current = _currentUser.value ?: return
+        val updated = current.copy(
+            firstName = firstName,
+            lastName = lastName,
+            displayName = displayName,
+            gamertag = gamertag,
+            platform = platform
+        )
+        val ctx = appContext
+        if (ctx != null) {
+            persistSession(ctx, updated)
+        } else {
+            _currentUser.value = updated
+        }
     }
 
     suspend fun clearSession(context: Context) {
@@ -272,6 +351,10 @@ object SupabaseClientManager {
             prefs.remove(KEY_PHONE)
             prefs.remove(KEY_USERNAME)
             prefs.remove(KEY_DISPLAY_NAME)
+            prefs.remove(KEY_FIRST_NAME)
+            prefs.remove(KEY_LAST_NAME)
+            prefs.remove(KEY_GAMERTAG)
+            prefs.remove(KEY_PLATFORM)
             prefs.remove(KEY_ACCESS_TOKEN)
             prefs.remove(KEY_REFRESH_TOKEN)
         }
@@ -332,16 +415,30 @@ object SupabaseClientManager {
         context: Context,
         email: String,
         username: String,
-        displayName: String,
+        firstName: String,
+        lastName: String,
+        gamertag: String,
+        platform: PlatformType,
         password: String
     ): SignUpOutcome = withContext(Dispatchers.IO) {
         val (baseUrl, anonKey) = requireConfig()
         val cleanEmail = email.trim().lowercase()
-        val cleanUser = username.trim().lowercase().ifBlank { cleanEmail.substringBefore("@") }
+        val cleanFirst = firstName.trim()
+        val cleanLast = lastName.trim()
+        val fullDisplayName = listOf(cleanFirst, cleanLast).filter { it.isNotEmpty() }.joinToString(" ")
+        val cleanGamertag = gamertag.trim()
+        val cleanUser = username.trim().lowercase()
+            .ifBlank { cleanGamertag.lowercase().replace(Regex("[^a-z0-9._\\-]"), "") }
+            .ifBlank { cleanEmail.substringBefore("@") }
 
         val meta = JSONObject().apply {
             put("username", cleanUser)
-            put("display_name", displayName.trim())
+            put("first_name", cleanFirst)
+            put("last_name", cleanLast)
+            put("display_name", fullDisplayName)
+            put("gamertag", cleanGamertag)
+            put("ea_id", cleanGamertag)
+            put("platform", platform.name)
         }
         val bodyJson = JSONObject().apply {
             put("email", cleanEmail)
@@ -361,7 +458,15 @@ object SupabaseClientManager {
         if (accessToken.isBlank()) {
             return@withContext SignUpOutcome.ConfirmationLinkSent(cleanEmail)
         }
-        val session = parseAuthSession(respJson, fallbackUsername = cleanUser, fallbackDisplay = displayName)
+        val session = parseAuthSession(
+            json = respJson,
+            fallbackUsername = cleanUser,
+            fallbackDisplay = fullDisplayName,
+            fallbackFirstName = cleanFirst,
+            fallbackLastName = cleanLast,
+            fallbackGamertag = cleanGamertag,
+            fallbackPlatform = platform.name
+        )
         persistSession(context, session)
         SignUpOutcome.LoggedIn(session)
     }
@@ -395,7 +500,11 @@ object SupabaseClientManager {
         email: String,
         password: String,
         fallbackUsername: String = "",
-        fallbackDisplayName: String = ""
+        fallbackDisplayName: String = "",
+        fallbackFirstName: String = "",
+        fallbackLastName: String = "",
+        fallbackGamertag: String = "",
+        fallbackPlatform: String = PlatformType.PS5.name
     ): EmailConfirmationCheckResult = withContext(Dispatchers.IO) {
         try {
             val (baseUrl, anonKey) = requireConfig()
@@ -421,7 +530,11 @@ object SupabaseClientManager {
                 val session = parseAuthSession(
                     respJson,
                     fallbackUsername = fallbackUsername.ifBlank { authEmail.substringBefore("@") },
-                    fallbackDisplay = fallbackDisplayName
+                    fallbackDisplay = fallbackDisplayName,
+                    fallbackFirstName = fallbackFirstName,
+                    fallbackLastName = fallbackLastName,
+                    fallbackGamertag = fallbackGamertag,
+                    fallbackPlatform = fallbackPlatform
                 )
                 EmailConfirmationCheckResult.Confirmed(session)
             } else {
@@ -457,7 +570,11 @@ object SupabaseClientManager {
         json: JSONObject,
         fallbackUsername: String = "",
         fallbackPhone: String = "",
-        fallbackDisplay: String = ""
+        fallbackDisplay: String = "",
+        fallbackFirstName: String = "",
+        fallbackLastName: String = "",
+        fallbackGamertag: String = "",
+        fallbackPlatform: String = PlatformType.PS5.name
     ): SupabaseSessionUser {
         val accessToken = json.optString("access_token", "")
         val refreshToken = json.optString("refresh_token", "")
@@ -465,9 +582,17 @@ object SupabaseClientManager {
         val uid = userObj.optString("id", "")
         val email = userObj.optString("email", "")
         val meta = userObj.optJSONObject("user_metadata") ?: JSONObject()
-        val username = meta.optString("username", fallbackUsername)
+        val firstName = meta.optString("first_name", fallbackFirstName)
+        val lastName = meta.optString("last_name", fallbackLastName)
+        val gamertag = meta.optString("gamertag", meta.optString("ea_id", fallbackGamertag))
+        val platform = meta.optString("platform", fallbackPlatform).ifBlank { PlatformType.PS5.name }
+        val username = meta.optString("username", fallbackUsername.ifBlank { gamertag })
         val phone = meta.optString("phone_number", userObj.optString("phone", fallbackPhone))
-        val displayName = meta.optString("display_name", fallbackDisplay.ifBlank { username.ifBlank { phone } })
+        val combinedName = listOf(firstName.trim(), lastName.trim()).filter { it.isNotEmpty() }.joinToString(" ")
+        val displayName = meta.optString(
+            "display_name",
+            combinedName.ifBlank { fallbackDisplay.ifBlank { username.ifBlank { phone } } }
+        )
 
         return SupabaseSessionUser(
             uid = uid,
@@ -475,6 +600,10 @@ object SupabaseClientManager {
             phone = phone,
             username = username,
             displayName = displayName,
+            firstName = firstName,
+            lastName = lastName,
+            gamertag = gamertag,
+            platform = platform,
             accessToken = accessToken,
             refreshToken = refreshToken
         )
@@ -500,7 +629,11 @@ object SupabaseClientManager {
                     json,
                     fallbackUsername = current.username,
                     fallbackPhone = current.phone,
-                    fallbackDisplay = current.displayName
+                    fallbackDisplay = current.displayName,
+                    fallbackFirstName = current.firstName,
+                    fallbackLastName = current.lastName,
+                    fallbackGamertag = current.gamertag,
+                    fallbackPlatform = current.platform
                 )
                 if (updated.accessToken.isNotBlank()) {
                     val ctx = appContext

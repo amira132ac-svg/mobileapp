@@ -315,4 +315,7 @@ private fun notificationStyle(type: NotificationType): Pair<ImageVector, Color> 
     NotificationType.MATCH_TIME_CHANGED -> Icons.Rounded.Schedule to InfinityCyan
     NotificationType.RESULT_CONFIRMED -> Icons.Rounded.EmojiEvents to ChampionGold
     NotificationType.ANNOUNCEMENT -> Icons.Rounded.Campaign to InfinityViolet
+    NotificationType.JOIN_REQUEST -> Icons.Rounded.PersonAdd to PitchEmerald
+    NotificationType.CONTRACT_OFFER -> Icons.Rounded.Description to ChampionGold
+    NotificationType.TEAM_MESSAGE -> Icons.Rounded.Forum to InfinityCyan
 }

@@ -47,15 +47,19 @@ enum class TeamStatus(val labelFa: String) {
     }
 }
 
-enum class PlatformType(val labelFa: String) {
-    PS5("پلی‌استیشن ۵"),
-    XBOX("ایکس‌باکس"),
-    PC("کامپیوتر (PC)"),
-    CROSSPLAY("کراس‌پلی");
+enum class PlatformType(val labelFa: String, val shortLabel: String) {
+    PS5("پلی‌استیشن ۵ (PS5)", "PS5"),
+    PS4("پلی‌استیشن ۴ (PS4)", "PS4"),
+    XBOX("ایکس‌باکس (Xbox)", "Xbox"),
+    PC("کامپیوتر (PC)", "PC"),
+    CROSSPLAY("کراس‌پلی", "Crossplay");
 
     companion object {
-        fun fromRaw(raw: String): PlatformType =
-            entries.firstOrNull { it.name == raw } ?: CROSSPLAY
+        val playerSelectablePlatforms: List<PlatformType>
+            get() = listOf(PS5, PS4, XBOX, PC)
+
+        fun fromRaw(raw: String?): PlatformType =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: PS5
     }
 }
 
@@ -115,11 +119,36 @@ enum class NotificationType(val labelFa: String) {
     MATCH_SCHEDULED("برنامه مسابقه جدید"),
     MATCH_TIME_CHANGED("تغییر زمان مسابقه"),
     RESULT_CONFIRMED("ثبت نتیجه رسمی"),
-    ANNOUNCEMENT("اطلاعیه مهم");
+    ANNOUNCEMENT("اطلاعیه مهم"),
+    JOIN_REQUEST("درخواست عضویت در تیم"),
+    CONTRACT_OFFER("پیشنهاد قرارداد رسمی"),
+    TEAM_MESSAGE("پیام باشگاهی");
 
     companion object {
         fun fromRaw(raw: String): NotificationType =
             entries.firstOrNull { it.name == raw } ?: ANNOUNCEMENT
+    }
+}
+
+enum class JoinRequestStatus(val labelFa: String) {
+    PENDING("در انتظار بررسی"),
+    APPROVED("تأیید شده"),
+    REJECTED("رد شده");
+
+    companion object {
+        fun fromRaw(raw: String?): JoinRequestStatus =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: PENDING
+    }
+}
+
+enum class ContractStatus(val labelFa: String) {
+    PENDING("در انتظار امضای بازیکن"),
+    ACCEPTED("تأیید و امضا شده"),
+    REJECTED("رد شده");
+
+    companion object {
+        fun fromRaw(raw: String?): ContractStatus =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: PENDING
     }
 }
 
@@ -129,13 +158,25 @@ data class UserProfile(
     val userId: String = "",
     val username: String = "",
     val phone: String = "",
+    val firstName: String = "",
+    val lastName: String = "",
     val displayName: String = "",
     val email: String = "",
     val eaId: String = "",
+    val gamertag: String = "",
+    val platform: String = PlatformType.PS5.name,
     val contactHandle: String? = null,
     val createdAt: Long? = null,
     val updatedAt: Long? = null
-)
+) {
+    val platformEnum: PlatformType get() = PlatformType.fromRaw(platform)
+    val effectiveGamertag: String get() = gamertag.ifBlank { eaId }
+    val fullName: String
+        get() = listOf(firstName.trim(), lastName.trim())
+            .filter { it.isNotEmpty() }
+            .joinToString(" ")
+            .ifBlank { displayName }
+}
 
 @Keep
 data class AdminRecord(
@@ -199,7 +240,12 @@ data class PlatformHomeConfig(
     val heroTitle: String = "پلتفرم رسمی TMPROCLUBS",
     val heroSubtitle: String = "مرکز رسمی مدیریت لیگ‌ها، جام‌ها، تورنمنت‌ها و رقابت‌های باشگاهی پروکلابز",
     val bannerNotice: String? = null,
+    val heroImageUrl: String? = null,
+    val heroImagePath: String? = null,
+    val heroImageBase64: String? = null,
     val showStatsStrip: Boolean = true,
+    val showActiveEventsSection: Boolean = true,
+    val showUpcomingEventsSection: Boolean = true,
     val showUpcomingMatches: Boolean = true,
     val showNewsSection: Boolean = true,
     val featuredEventId: String? = null,
@@ -261,6 +307,71 @@ data class Player(
     val positionEnum: PlayerPosition get() = PlayerPosition.fromRaw(position)
     val roleEnum: PlayerRole get() = PlayerRole.fromRaw(role)
 }
+
+@Keep
+data class TeamJoinRequest(
+    val id: String = "",
+    val teamId: String = "",
+    val teamName: String = "",
+    val teamTag: String = "",
+    val seasonId: String = "",
+    val managerId: String = "",
+    val playerUserId: String = "",
+    val playerName: String = "",
+    val playerGamertag: String = "",
+    val playerPlatform: String = PlatformType.PS5.name,
+    val position: String = PlayerPosition.MID.name,
+    val note: String? = null,
+    val status: String = JoinRequestStatus.PENDING.name,
+    val createdAt: Long? = null,
+    val updatedAt: Long? = null
+) {
+    val statusEnum: JoinRequestStatus get() = JoinRequestStatus.fromRaw(status)
+    val platformEnum: PlatformType get() = PlatformType.fromRaw(playerPlatform)
+    val positionEnum: PlayerPosition get() = PlayerPosition.fromRaw(position)
+}
+
+@Keep
+data class PlayerContract(
+    val id: String = "",
+    val teamId: String = "",
+    val teamName: String = "",
+    val teamTag: String = "",
+    val seasonId: String = "",
+    val managerId: String = "",
+    val managerName: String = "",
+    val playerUserId: String = "",
+    val playerName: String = "",
+    val playerGamertag: String = "",
+    val playerPlatform: String = PlatformType.PS5.name,
+    val position: String = PlayerPosition.MID.name,
+    val durationText: String = "",
+    val termsText: String = "",
+    val description: String = "",
+    val status: String = ContractStatus.PENDING.name,
+    val createdAt: Long? = null,
+    val updatedAt: Long? = null
+) {
+    val statusEnum: ContractStatus get() = ContractStatus.fromRaw(status)
+    val platformEnum: PlatformType get() = PlatformType.fromRaw(playerPlatform)
+    val positionEnum: PlayerPosition get() = PlayerPosition.fromRaw(position)
+}
+
+@Keep
+data class ClubMessage(
+    val id: String = "",
+    val teamId: String = "",
+    val teamName: String = "",
+    val managerId: String = "",
+    val playerUserId: String = "",
+    val playerName: String = "",
+    val playerGamertag: String = "",
+    val senderId: String = "",
+    val senderName: String = "",
+    val isFromManager: Boolean = false,
+    val messageText: String = "",
+    val createdAt: Long? = null
+)
 
 @Keep
 data class Match(

@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -13,11 +17,15 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.SubcomposeAsyncImage
 import com.example.data.*
 import com.example.ui.TmProClubsViewModel
 import com.example.ui.components.*
@@ -599,15 +607,20 @@ fun AdminDashboardScreen(
                             currentConfig = platformHomeConfig,
                             seasons = seasons,
                             isBusy = isBusy,
-                            onSave = { title, subtitle, notice, showStats, showMatches, showNews, featuredId ->
+                            onSave = { title, subtitle, notice, showStats, showActiveEvents, showUpcomingEvents, showMatches, showNews, featuredId, bannerBytes, bannerBase64, removeBanner ->
                                 viewModel.updatePlatformHomeConfig(
                                     heroTitle = title,
                                     heroSubtitle = subtitle,
                                     bannerNotice = notice,
                                     showStatsStrip = showStats,
+                                    showActiveEventsSection = showActiveEvents,
+                                    showUpcomingEventsSection = showUpcomingEvents,
                                     showUpcomingMatches = showMatches,
                                     showNewsSection = showNews,
-                                    featuredEventId = featuredId
+                                    featuredEventId = featuredId,
+                                    newHeroBannerBytes = bannerBytes,
+                                    newHeroBannerBase64 = bannerBase64,
+                                    removeHeroBanner = removeBanner
                                 )
                             }
                         )
@@ -955,34 +968,163 @@ private fun HomepageContentManagerCard(
         heroSubtitle: String,
         bannerNotice: String?,
         showStatsStrip: Boolean,
+        showActiveEventsSection: Boolean,
+        showUpcomingEventsSection: Boolean,
         showUpcomingMatches: Boolean,
         showNewsSection: Boolean,
-        featuredEventId: String?
+        featuredEventId: String?,
+        newHeroBannerBytes: ByteArray?,
+        newHeroBannerBase64: String?,
+        removeHeroBanner: Boolean
     ) -> Unit
 ) {
+    val context = LocalContext.current
     var heroTitle by remember(currentConfig) { mutableStateOf(currentConfig.heroTitle) }
     var heroSubtitle by remember(currentConfig) { mutableStateOf(currentConfig.heroSubtitle) }
     var bannerNotice by remember(currentConfig) { mutableStateOf(currentConfig.bannerNotice.orEmpty()) }
     var showStatsStrip by remember(currentConfig) { mutableStateOf(currentConfig.showStatsStrip) }
+    var showActiveEventsSection by remember(currentConfig) { mutableStateOf(currentConfig.showActiveEventsSection) }
+    var showUpcomingEventsSection by remember(currentConfig) { mutableStateOf(currentConfig.showUpcomingEventsSection) }
     var showUpcomingMatches by remember(currentConfig) { mutableStateOf(currentConfig.showUpcomingMatches) }
     var showNewsSection by remember(currentConfig) { mutableStateOf(currentConfig.showNewsSection) }
     var featuredEventId by remember(currentConfig) { mutableStateOf(currentConfig.featuredEventId) }
+
+    var pickedBannerBytes by remember(currentConfig) { mutableStateOf<ByteArray?>(null) }
+    var pickedBannerBase64 by remember(currentConfig) { mutableStateOf<String?>(null) }
+    var removeBanner by remember(currentConfig) { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+
+    val pickedBannerBitmap = remember(pickedBannerBytes) {
+        ImageUtils.decodeBytesToImageBitmap(pickedBannerBytes)
+    }
+    val existingBannerBitmap = remember(currentConfig.heroImageBase64) {
+        ImageUtils.decodeBase64ToImageBitmap(currentConfig.heroImageBase64)
+    }
+
+    val bannerPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            val jpegBytes = ImageUtils.compressUriToJpegBytes(context, uri)
+            val b64 = ImageUtils.compressUriToBase64(context, uri, maxDimension = 1024, maxBase64Length = 260_000)
+            if (jpegBytes != null || b64 != null) {
+                pickedBannerBytes = jpegBytes
+                pickedBannerBase64 = b64
+                removeBanner = false
+                error = null
+            } else {
+                error = "خطا در پردازش تصویر بنر. لطفاً تصویر دیگری انتخاب کنید."
+            }
+        }
+    }
 
     CosmicCard(accentBorder = CosmicBorder) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(Icons.Rounded.Tune, contentDescription = null, tint = ChampionGold)
-                Text("مدیریت محتوای صفحه اصلی پلتفرم", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Rounded.Tune, contentDescription = null, tint = ChampionGold)
+                    Text("مدیریت محتوای صفحه اصلی پلتفرم", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                }
+                StatusBadge("متصل به Supabase", PitchEmerald, Icons.Rounded.CloudDone)
             }
             Text(
-                text = "عنوان هدر، پیام بالای صفحه، رویداد ویژه و بخش‌های قابل نمایش در صفحه اصلی کاربران را مستقیم از اینجا تنظیم کنید.",
+                text = "عنوان هدر، بنر و تصویر صفحه اصلی، نوار اطلاعیه، رویداد ویژه و بخش‌های قابل نمایش در صفحه اصلی کاربران را مستقیم مدیریت و در Supabase ذخیره کنید.",
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
             )
+
+            // Homepage Banner Image Upload Section
+            Text("بنر و تصویر هدر صفحه اصلی (Supabase Storage)", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+            val hasExistingBanner = !removeBanner && (!currentConfig.heroImageUrl.isNullOrBlank() || existingBannerBitmap != null)
+            if (pickedBannerBitmap != null || hasExistingBanner) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(155.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(CosmicNavy)
+                ) {
+                    when {
+                        pickedBannerBitmap != null -> {
+                            Image(
+                                bitmap = pickedBannerBitmap,
+                                contentDescription = "بنر انتخاب‌شده صفحه اصلی",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        !currentConfig.heroImageUrl.isNullOrBlank() -> {
+                            SubcomposeAsyncImage(
+                                model = currentConfig.heroImageUrl,
+                                contentDescription = "بنر فعلی صفحه اصلی",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                                error = {
+                                    if (existingBannerBitmap != null) {
+                                        Image(
+                                            bitmap = existingBannerBitmap,
+                                            contentDescription = "بنر فعلی صفحه اصلی",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                }
+                            )
+                        }
+                        existingBannerBitmap != null -> {
+                            Image(
+                                bitmap = existingBannerBitmap,
+                                contentDescription = "بنر فعلی صفحه اصلی",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        bannerPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("pick_homepage_banner_button")
+                ) {
+                    Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (pickedBannerBitmap != null || hasExistingBanner) "تغییر تصویر بنر صفحه اصلی" else "آپلود بنر / تصویر صفحه اصلی")
+                }
+                if (pickedBannerBitmap != null || hasExistingBanner) {
+                    OutlinedButton(
+                        onClick = {
+                            pickedBannerBytes = null
+                            pickedBannerBase64 = null
+                            removeBanner = true
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, AlertCrimson.copy(alpha = 0.6f))
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = AlertCrimson, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("حذف بنر", color = AlertCrimson)
+                    }
+                }
+            }
 
             OutlinedTextField(
                 value = heroTitle,
@@ -1003,7 +1145,7 @@ private fun HomepageContentManagerCard(
             OutlinedTextField(
                 value = bannerNotice,
                 onValueChange = { if (it.length <= 220) bannerNotice = it },
-                label = { Text("اعلان یا نوار اطلاعیه بالای صفحه اصلی (اختیاری)") },
+                label = { Text("متن بنر اعلان بالای صفحه اصلی (اختیاری)") },
                 placeholder = { Text("در صورت خالی بودن، نوار اعلان نمایش داده نمی‌شود") },
                 minLines = 2,
                 modifier = Modifier.fillMaxWidth()
@@ -1027,6 +1169,7 @@ private fun HomepageContentManagerCard(
                 }
             }
 
+            Text("بخش‌های قابل نمایش در صفحه اصلی:", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = CosmicNavy,
@@ -1040,6 +1183,24 @@ private fun HomepageContentManagerCard(
                     ) {
                         Text("نمایش نوار آمار زنده پلتفرم", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
                         Switch(checked = showStatsStrip, onCheckedChange = { showStatsStrip = it })
+                    }
+                    HorizontalDivider(color = CosmicBorder.copy(alpha = 0.4f))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("نمایش بخش رویدادهای فعال و در حال ثبت‌نام", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        Switch(checked = showActiveEventsSection, onCheckedChange = { showActiveEventsSection = it })
+                    }
+                    HorizontalDivider(color = CosmicBorder.copy(alpha = 0.4f))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("نمایش بخش رویدادهای پیش‌رو و آرشیو", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        Switch(checked = showUpcomingEventsSection, onCheckedChange = { showUpcomingEventsSection = it })
                     }
                     HorizontalDivider(color = CosmicBorder.copy(alpha = 0.4f))
                     Row(
@@ -1075,9 +1236,14 @@ private fun HomepageContentManagerCard(
                             heroSubtitle.trim().ifBlank { "مرکز رسمی رقابت‌های باشگاهی پروکلابز" },
                             bannerNotice.trim().takeIf { it.isNotEmpty() },
                             showStatsStrip,
+                            showActiveEventsSection,
+                            showUpcomingEventsSection,
                             showUpcomingMatches,
                             showNewsSection,
-                            featuredEventId
+                            featuredEventId,
+                            pickedBannerBytes,
+                            pickedBannerBase64,
+                            removeBanner
                         )
                     }
                 },
@@ -1085,12 +1251,18 @@ private fun HomepageContentManagerCard(
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .height(50.dp)
                     .testTag("save_homepage_config_button")
             ) {
-                Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("ذخیره تنظیمات صفحه اصلی", fontWeight = FontWeight.Bold)
+                if (isBusy) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("در حال ذخیره در Supabase...")
+                } else {
+                    Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("ذخیره تنظیمات صفحه اصلی در Supabase", fontWeight = FontWeight.Bold)
+                }
             }
         }
     }

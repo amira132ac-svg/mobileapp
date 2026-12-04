@@ -11,13 +11,22 @@ create table if not exists public.users (
   user_id uuid primary key references auth.users(id) on delete cascade,
   username text not null default '',
   phone text not null default '',
+  first_name text not null default '',
+  last_name text not null default '',
   display_name text not null,
   email text not null,
+  gamertag text not null default '',
   ea_id text not null default '',
+  platform text not null default 'PS5',
   contact_handle text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.users add column if not exists first_name text not null default '';
+alter table public.users add column if not exists last_name text not null default '';
+alter table public.users add column if not exists gamertag text not null default '';
+alter table public.users add column if not exists platform text not null default 'PS5';
 
 -- 2. Administrator Registry
 create table if not exists public.admins (
@@ -94,7 +103,7 @@ create table if not exists public.teams (
   logo_base64 text,
   accent_color_hex text not null default '#2563EB',
   club_bio text,
-  platform text not null check (platform in ('PS5', 'XBOX', 'PC', 'CROSSPLAY')),
+  platform text not null check (platform in ('PS5', 'PS4', 'XBOX', 'PC', 'CROSSPLAY')),
   status text not null default 'PENDING' check (status in ('PENDING', 'APPROVED', 'REJECTED', 'NEEDS_CORRECTION')),
   review_note text,
   group_id uuid references public.groups(id) on delete set null,
@@ -103,6 +112,11 @@ create table if not exists public.teams (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   unique (season_id, normalized_name)
+);
+
+alter table public.teams drop constraint if exists teams_platform_check;
+alter table public.teams add constraint teams_platform_check check (
+  platform in ('PS5', 'PS4', 'XBOX', 'PC', 'CROSSPLAY')
 );
 
 -- 6. Squad Players
@@ -211,16 +225,80 @@ create table if not exists public.platform_settings (
   hero_title text not null default 'پلتفرم رسمی TMPROCLUBS',
   hero_subtitle text not null default 'مرکز رسمی مدیریت لیگ‌ها، جام‌ها، تورنمنت‌ها و رقابت‌های باشگاهی پروکلابز',
   banner_notice text,
+  hero_image_url text,
+  hero_image_path text,
+  hero_image_base64 text,
   show_stats_strip boolean not null default true,
+  show_active_events_section boolean not null default true,
+  show_upcoming_events_section boolean not null default true,
   show_upcoming_matches boolean not null default true,
   show_news_section boolean not null default true,
   featured_event_id uuid references public.seasons(id) on delete set null,
   updated_at timestamptz not null default now()
 );
 
+alter table public.platform_settings add column if not exists hero_image_url text;
+alter table public.platform_settings add column if not exists hero_image_path text;
+alter table public.platform_settings add column if not exists hero_image_base64 text;
+alter table public.platform_settings add column if not exists show_active_events_section boolean not null default true;
+alter table public.platform_settings add column if not exists show_upcoming_events_section boolean not null default true;
+
 insert into public.platform_settings (id)
 values ('homepage')
 on conflict (id) do nothing;
+
+-- 12. Player Team Membership Requests
+create table if not exists public.team_join_requests (
+  id uuid primary key default gen_random_uuid(),
+  team_id uuid not null references public.teams(id) on delete cascade,
+  team_name text not null default '',
+  manager_id uuid not null references auth.users(id) on delete cascade,
+  player_user_id uuid not null references auth.users(id) on delete cascade,
+  player_name text not null,
+  player_gamertag text not null,
+  platform text not null default 'PS5',
+  preferred_position text not null default 'MID',
+  note text not null default '',
+  status text not null default 'PENDING' check (status in ('PENDING', 'APPROVED', 'REJECTED')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- 13. Official Club-to-Player Contracts
+create table if not exists public.player_contracts (
+  id uuid primary key default gen_random_uuid(),
+  team_id uuid not null references public.teams(id) on delete cascade,
+  team_name text not null,
+  manager_id uuid not null references auth.users(id) on delete cascade,
+  manager_name text not null default '',
+  player_user_id text not null default '',
+  player_name text not null,
+  player_gamertag text not null,
+  platform text not null default 'PS5',
+  position text not null default 'MID',
+  duration text not null,
+  terms text not null,
+  description text not null default '',
+  status text not null default 'PENDING' check (status in ('PENDING', 'ACCEPTED', 'REJECTED')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- 14. Direct Club Manager <-> Player Messages
+create table if not exists public.team_messages (
+  id uuid primary key default gen_random_uuid(),
+  team_id uuid not null references public.teams(id) on delete cascade,
+  team_name text not null default '',
+  sender_user_id uuid not null references auth.users(id) on delete cascade,
+  sender_name text not null,
+  receiver_user_id text not null,
+  receiver_name text not null default '',
+  player_user_id text not null default '',
+  player_name text not null default '',
+  player_gamertag text not null default '',
+  message text not null,
+  created_at timestamptz not null default now()
+);
 
 -- Bootstrap Admin registration (ensures primary admin account is always present in public.admins)
 insert into public.admins (uid, email, added_by)
@@ -434,6 +512,31 @@ drop policy if exists "Platform settings readable by authenticated" on public.pl
 drop policy if exists "Platform settings managed by admin" on public.platform_settings;
 create policy "Platform settings readable by authenticated" on public.platform_settings for select using (auth.uid() is not null);
 create policy "Platform settings managed by admin" on public.platform_settings for all using (public.is_admin());
+
+alter table public.team_join_requests enable row level security;
+alter table public.player_contracts enable row level security;
+alter table public.team_messages enable row level security;
+
+drop policy if exists "Join requests readable by authenticated" on public.team_join_requests;
+drop policy if exists "Join requests insert by authenticated" on public.team_join_requests;
+drop policy if exists "Join requests update by manager or player" on public.team_join_requests;
+create policy "Join requests readable by authenticated" on public.team_join_requests for select using (auth.uid() is not null);
+create policy "Join requests insert by authenticated" on public.team_join_requests for insert with check (auth.uid() = player_user_id);
+create policy "Join requests update by manager or player" on public.team_join_requests for update using (
+  auth.uid() = manager_id or auth.uid() = player_user_id or public.is_admin()
+);
+
+drop policy if exists "Contracts readable by authenticated" on public.player_contracts;
+drop policy if exists "Contracts insert by manager" on public.player_contracts;
+drop policy if exists "Contracts update by player or manager" on public.player_contracts;
+create policy "Contracts readable by authenticated" on public.player_contracts for select using (auth.uid() is not null);
+create policy "Contracts insert by manager" on public.player_contracts for insert with check (auth.uid() = manager_id or public.is_admin());
+create policy "Contracts update by player or manager" on public.player_contracts for update using (auth.uid() is not null);
+
+drop policy if exists "Team messages readable by authenticated" on public.team_messages;
+drop policy if exists "Team messages insert by authenticated" on public.team_messages;
+create policy "Team messages readable by authenticated" on public.team_messages for select using (auth.uid() is not null);
+create policy "Team messages insert by authenticated" on public.team_messages for insert with check (auth.uid() = sender_user_id);
 
 -- ============================================================================
 -- SUPABASE STORAGE: Event Cover Images Bucket (event-covers)

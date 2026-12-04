@@ -279,36 +279,158 @@ class AdminCompetitionRepository {
         }
     }
 
-    // --- HOMEPAGE CONTENT SETTINGS (public.platform_settings) ---
+    // --- HOMEPAGE CONTENT SETTINGS (public.platform_settings + synchronized Supabase carrier) ---
 
     suspend fun updatePlatformHomeConfig(
+        existing: PlatformHomeConfig,
         heroTitle: String,
         heroSubtitle: String,
         bannerNotice: String?,
         showStatsStrip: Boolean,
+        showActiveEventsSection: Boolean,
+        showUpcomingEventsSection: Boolean,
         showUpcomingMatches: Boolean,
         showNewsSection: Boolean,
-        featuredEventId: String?
+        featuredEventId: String?,
+        newHeroBannerBytes: ByteArray?,
+        newHeroBannerBase64: String?,
+        removeHeroBanner: Boolean
     ): Result<Unit> {
         return try {
-            requireAdminUid()
+            val adminUid = requireAdminUid()
             val cleanTitle = heroTitle.trim()
             val cleanSubtitle = heroSubtitle.trim()
             val cleanNotice = bannerNotice?.trim()?.takeIf { it.isNotEmpty() }
             require(cleanTitle.length in 2..120) { "عنوان صفحه اصلی باید بین ۲ تا ۱۲۰ کاراکتر باشد." }
             require(cleanSubtitle.length in 2..240) { "زیرعنوان صفحه اصلی باید بین ۲ تا ۲۴۰ کاراکتر باشد." }
 
-            val payload = JSONObject().apply {
-                put("id", "homepage")
-                put("hero_title", cleanTitle)
-                put("hero_subtitle", cleanSubtitle)
-                put("banner_notice", cleanNotice ?: JSONObject.NULL)
-                put("show_stats_strip", showStatsStrip)
-                put("show_upcoming_matches", showUpcomingMatches)
-                put("show_news_section", showNewsSection)
-                put("featured_event_id", featuredEventId?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
+            var finalHeroImageUrl = existing.heroImageUrl
+            var finalHeroImagePath = existing.heroImagePath
+            var finalHeroImageBase64 = existing.heroImageBase64
+
+            if (removeHeroBanner) {
+                SupabaseClientManager.deleteEventCoverImage(existing.heroImagePath)
+                finalHeroImageUrl = null
+                finalHeroImagePath = null
+                finalHeroImageBase64 = null
+            } else if (newHeroBannerBytes != null && newHeroBannerBytes.isNotEmpty()) {
+                try {
+                    val (uploadedUrl, uploadedPath) = SupabaseClientManager.uploadEventCoverImage(
+                        imageBytes = newHeroBannerBytes,
+                        eventKeyHint = "homepage_banner"
+                    )
+                    if (!existing.heroImagePath.isNullOrBlank() && existing.heroImagePath != uploadedPath) {
+                        SupabaseClientManager.deleteEventCoverImage(existing.heroImagePath)
+                    }
+                    finalHeroImageUrl = uploadedUrl
+                    finalHeroImagePath = uploadedPath
+                } catch (_: Exception) {
+                }
+                if (!newHeroBannerBase64.isNullOrBlank()) {
+                    finalHeroImageBase64 = newHeroBannerBase64
+                }
             }
-            SupabaseClientManager.insertRow("platform_settings", payload, upsert = true)
+
+            val updatedConfig = PlatformHomeConfig(
+                id = "homepage",
+                heroTitle = cleanTitle,
+                heroSubtitle = cleanSubtitle,
+                bannerNotice = cleanNotice,
+                heroImageUrl = finalHeroImageUrl,
+                heroImagePath = finalHeroImagePath,
+                heroImageBase64 = finalHeroImageBase64,
+                showStatsStrip = showStatsStrip,
+                showActiveEventsSection = showActiveEventsSection,
+                showUpcomingEventsSection = showUpcomingEventsSection,
+                showUpcomingMatches = showUpcomingMatches,
+                showNewsSection = showNewsSection,
+                featuredEventId = featuredEventId?.takeIf { it.isNotBlank() }
+            )
+
+            var savedToDedicated = false
+            val fullPayload = JSONObject().apply {
+                put("id", "homepage")
+                put("hero_title", updatedConfig.heroTitle)
+                put("hero_subtitle", updatedConfig.heroSubtitle)
+                put("banner_notice", updatedConfig.bannerNotice ?: JSONObject.NULL)
+                put("hero_image_url", updatedConfig.heroImageUrl ?: JSONObject.NULL)
+                put("hero_image_path", updatedConfig.heroImagePath ?: JSONObject.NULL)
+                put("show_stats_strip", updatedConfig.showStatsStrip)
+                put("show_active_events_section", updatedConfig.showActiveEventsSection)
+                put("show_upcoming_events_section", updatedConfig.showUpcomingEventsSection)
+                put("show_upcoming_matches", updatedConfig.showUpcomingMatches)
+                put("show_news_section", updatedConfig.showNewsSection)
+                put("featured_event_id", updatedConfig.featuredEventId ?: JSONObject.NULL)
+            }
+            try {
+                SupabaseClientManager.insertRow("platform_settings", fullPayload, upsert = true)
+                savedToDedicated = true
+            } catch (e: SupabaseApiException) {
+                val lower = (e.message + " " + e.rawBody).lowercase()
+                if ("pgrst204" in lower || "column" in lower) {
+                    try {
+                        val compatPayload = JSONObject().apply {
+                            put("id", "homepage")
+                            put("hero_title", updatedConfig.heroTitle)
+                            put("hero_subtitle", updatedConfig.heroSubtitle)
+                            put("banner_notice", updatedConfig.bannerNotice ?: JSONObject.NULL)
+                            put("show_stats_strip", updatedConfig.showStatsStrip)
+                            put("show_upcoming_matches", updatedConfig.showUpcomingMatches)
+                            put("show_news_section", updatedConfig.showNewsSection)
+                            put("featured_event_id", updatedConfig.featuredEventId ?: JSONObject.NULL)
+                        }
+                        SupabaseClientManager.insertRow("platform_settings", compatPayload, upsert = true)
+                        savedToDedicated = true
+                    } catch (_: Exception) {
+                    }
+                }
+            } catch (_: Exception) {
+            }
+
+            var savedToCarrier = false
+            try {
+                val configJsonStr = TmProClubsRepository.encodeHomeConfigToJson(updatedConfig)
+                val existingCarrier = SupabaseClientManager.selectRows(
+                    table = "announcements",
+                    queryParams = mapOf(
+                        "title" to "eq.${TmProClubsRepository.HOME_CONFIG_SYSTEM_TITLE}",
+                        "limit" to "1"
+                    )
+                )
+                if (existingCarrier.length() > 0) {
+                    val carrierId = existingCarrier.getJSONObject(0).optString("id")
+                    val patchObj = JSONObject().apply {
+                        put("description", configJsonStr)
+                        put("image_base64", updatedConfig.heroImageBase64 ?: JSONObject.NULL)
+                        put("visibility", "SYSTEM_CONFIG")
+                    }
+                    SupabaseClientManager.updateRows(
+                        table = "announcements",
+                        filters = mapOf("id" to "eq.$carrierId"),
+                        payload = patchObj
+                    )
+                } else {
+                    val insertObj = JSONObject().apply {
+                        put("title", TmProClubsRepository.HOME_CONFIG_SYSTEM_TITLE)
+                        put("description", configJsonStr)
+                        put("category", AnnouncementCategory.GENERAL.name)
+                        put("image_base64", updatedConfig.heroImageBase64 ?: JSONObject.NULL)
+                        put("pinned", false)
+                        put("season_id", JSONObject.NULL)
+                        put("author_id", adminUid)
+                        put("author_name", "SYSTEM")
+                        put("visibility", "SYSTEM_CONFIG")
+                    }
+                    SupabaseClientManager.insertRow(table = "announcements", payload = insertObj)
+                }
+                savedToCarrier = true
+            } catch (e: Exception) {
+                if (!savedToDedicated) throw e
+            }
+
+            if (!savedToDedicated && !savedToCarrier) {
+                error("خطا در ذخیره تنظیمات صفحه اصلی در Supabase.")
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

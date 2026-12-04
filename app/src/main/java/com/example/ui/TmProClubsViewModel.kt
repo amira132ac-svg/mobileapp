@@ -15,7 +15,11 @@ class TmProClubsViewModel(
     val currentUserEmail: String,
     val currentUserUsername: String,
     val currentUserPhone: String,
-    val currentUserDisplayName: String
+    val currentUserDisplayName: String,
+    val currentUserFirstName: String = "",
+    val currentUserLastName: String = "",
+    val currentUserGamertag: String = "",
+    val currentUserPlatform: String = PlatformType.PS5.name
 ) : ViewModel() {
 
     private companion object {
@@ -116,6 +120,15 @@ class TmProClubsViewModel(
     val notificationsState: StateFlow<UiState<List<NotificationItem>>> =
         repository.observeNotifications(currentUserId).toSafeStateFlow("notifications")
 
+    val joinRequestsState: StateFlow<UiState<List<TeamJoinRequest>>> =
+        repository.observeTeamJoinRequests(currentUserId).toSafeStateFlow("joinRequests")
+
+    val playerContractsState: StateFlow<UiState<List<PlayerContract>>> =
+        repository.observePlayerContracts(currentUserId).toSafeStateFlow("playerContracts")
+
+    val clubMessagesState: StateFlow<UiState<List<ClubMessage>>> =
+        repository.observeClubMessages(currentUserId).toSafeStateFlow("clubMessages")
+
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val auditLogsState: StateFlow<UiState<List<ResultAuditLog>>> =
         isAdmin.flatMapLatest { adminFlag ->
@@ -184,7 +197,11 @@ class TmProClubsViewModel(
                 displayName = currentUserDisplayName,
                 email = currentUserEmail,
                 username = currentUserUsername,
-                phone = currentUserPhone
+                phone = currentUserPhone,
+                firstName = currentUserFirstName,
+                lastName = currentUserLastName,
+                gamertag = currentUserGamertag,
+                platform = currentUserPlatform
             )
         }
     }
@@ -225,9 +242,134 @@ class TmProClubsViewModel(
 
     // --- PROFILE ACTIONS ---
 
-    fun updateProfile(displayName: String, eaId: String, contactHandle: String?, onDone: () -> Unit = {}) {
-        launchAction("اطلاعات حساب کاربری با موفقیت ذخیره شد.", onDone) {
-            repository.updateUserProfile(displayName, eaId, contactHandle)
+    fun updateProfile(
+        firstName: String,
+        lastName: String,
+        gamertag: String,
+        platform: PlatformType,
+        contactHandle: String?,
+        onDone: () -> Unit = {}
+    ) {
+        launchAction("اطلاعات پروفایل شما در Supabase با موفقیت ذخیره شد.", onDone) {
+            repository.updateUserProfile(
+                firstName = firstName,
+                lastName = lastName,
+                gamertag = gamertag,
+                platform = platform,
+                contactHandle = contactHandle
+            )
+        }
+    }
+
+    // --- USER & TEAM MANAGER INTERACTIONS (JOIN REQUESTS, CONTRACTS, MESSAGES) ---
+
+    fun submitTeamJoinRequest(
+        team: Team,
+        preferredPosition: PlayerPosition,
+        note: String?,
+        onDone: () -> Unit = {}
+    ) {
+        val profile = (userProfileState.value as? UiState.Success)?.data
+        val fallbackName = listOf(currentUserFirstName, currentUserLastName)
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+            .ifBlank { currentUserDisplayName }
+        launchAction("درخواست عضویت در تیم «${team.name}» در Supabase ثبت شد.", onDone) {
+            repository.submitTeamJoinRequest(
+                team = team,
+                playerProfile = profile,
+                fallbackPlayerName = fallbackName,
+                fallbackGamertag = currentUserGamertag.ifBlank { currentUserUsername },
+                fallbackPlatform = PlatformType.fromRaw(currentUserPlatform),
+                preferredPosition = preferredPosition,
+                note = note
+            )
+        }
+    }
+
+    fun respondToJoinRequestByManager(
+        request: TeamJoinRequest,
+        team: Team,
+        newStatus: JoinRequestStatus,
+        existingTeamPlayers: List<Player>,
+        onDone: () -> Unit = {}
+    ) {
+        val label = newStatus.labelFa
+        launchAction("وضعیت درخواست عضویت ${request.playerName} به «$label» تغییر یافت.", onDone) {
+            repository.respondToJoinRequestByManager(
+                request = request,
+                team = team,
+                newStatus = newStatus,
+                existingTeamPlayers = existingTeamPlayers
+            )
+        }
+    }
+
+    fun sendContractOfferByManager(
+        team: Team,
+        playerUserId: String,
+        playerName: String,
+        playerGamertag: String,
+        playerPlatform: PlatformType,
+        position: PlayerPosition,
+        durationText: String,
+        termsText: String,
+        description: String,
+        onDone: () -> Unit = {}
+    ) {
+        launchAction("فرم قرارداد رسمی برای «$playerName» ارسال شد.", onDone) {
+            repository.sendContractOfferByManager(
+                team = team,
+                playerUserId = playerUserId,
+                playerName = playerName,
+                playerGamertag = playerGamertag,
+                playerPlatform = playerPlatform,
+                position = position,
+                durationText = durationText,
+                termsText = termsText,
+                description = description
+            )
+        }
+    }
+
+    fun respondToContractByPlayer(
+        contract: PlayerContract,
+        newStatus: ContractStatus,
+        team: Team?,
+        existingTeamPlayers: List<Player>,
+        onDone: () -> Unit = {}
+    ) {
+        val msg = if (newStatus == ContractStatus.ACCEPTED) {
+            "قرارداد شما با تیم «${contract.teamName}» با موفقیت تأیید و امضا شد."
+        } else {
+            "قرارداد ارسالی از تیم «${contract.teamName}» رد شد."
+        }
+        launchAction(msg, onDone) {
+            repository.respondToContractByPlayer(
+                contract = contract,
+                newStatus = newStatus,
+                team = team,
+                existingTeamPlayers = existingTeamPlayers
+            )
+        }
+    }
+
+    fun sendClubMessage(
+        team: Team,
+        targetPlayerUserId: String,
+        targetPlayerName: String,
+        targetPlayerGamertag: String,
+        messageText: String,
+        onDone: () -> Unit = {}
+    ) {
+        launchAction("پیام شما ارسال شد.", onDone) {
+            repository.sendClubMessage(
+                team = team,
+                targetPlayerUserId = targetPlayerUserId,
+                targetPlayerName = targetPlayerName,
+                targetPlayerGamertag = targetPlayerGamertag,
+                messageText = messageText
+            )
         }
     }
 
@@ -243,7 +385,7 @@ class TmProClubsViewModel(
         logoBase64: String?,
         onDone: () -> Unit = {}
     ) {
-        val managerName = (userProfileState.value as? UiState.Success)?.data?.displayName
+        val managerName = (userProfileState.value as? UiState.Success)?.data?.fullName
             ?.takeIf { it.isNotBlank() } ?: currentUserDisplayName.ifBlank { "مدیر تیم" }
         launchAction("درخواست ثبت تیم با موفقیت در Supabase ثبت و برای بررسی ادمین ارسال شد.", onDone) {
             repository.registerTeam(
@@ -480,20 +622,32 @@ class TmProClubsViewModel(
         heroSubtitle: String,
         bannerNotice: String?,
         showStatsStrip: Boolean,
+        showActiveEventsSection: Boolean,
+        showUpcomingEventsSection: Boolean,
         showUpcomingMatches: Boolean,
         showNewsSection: Boolean,
         featuredEventId: String?,
+        newHeroBannerBytes: ByteArray? = null,
+        newHeroBannerBase64: String? = null,
+        removeHeroBanner: Boolean = false,
         onDone: () -> Unit = {}
     ) {
-        launchAction("تنظیمات صفحه اصلی پلتفرم ذخیره و اعمال شد.", onDone) {
+        val currentConfig = platformHomeConfig.value
+        launchAction("تنظیمات صفحه اصلی پلتفرم در Supabase ذخیره و اعمال شد.", onDone) {
             adminRepository.updatePlatformHomeConfig(
+                existing = currentConfig,
                 heroTitle = heroTitle,
                 heroSubtitle = heroSubtitle,
                 bannerNotice = bannerNotice,
                 showStatsStrip = showStatsStrip,
+                showActiveEventsSection = showActiveEventsSection,
+                showUpcomingEventsSection = showUpcomingEventsSection,
                 showUpcomingMatches = showUpcomingMatches,
                 showNewsSection = showNewsSection,
-                featuredEventId = featuredEventId
+                featuredEventId = featuredEventId,
+                newHeroBannerBytes = newHeroBannerBytes,
+                newHeroBannerBase64 = newHeroBannerBase64,
+                removeHeroBanner = removeHeroBanner
             )
         }
     }
@@ -614,7 +768,7 @@ class TmProClubsViewModel(
         broadcastNotification: Boolean,
         onDone: () -> Unit = {}
     ) {
-        val authorName = (userProfileState.value as? UiState.Success)?.data?.displayName
+        val authorName = (userProfileState.value as? UiState.Success)?.data?.fullName
             ?.takeIf { it.isNotBlank() } ?: "مدیریت TMPROCLUBS"
         val managerIds = if (broadcastNotification) {
             (adminAllTeamsState.value as? UiState.Success)?.data

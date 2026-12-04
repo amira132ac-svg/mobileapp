@@ -10,6 +10,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,6 +41,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
+import com.example.data.PlatformType
 import com.example.data.SupabaseClientManager
 import com.example.data.SupabaseSessionUser
 import com.example.data.toPersianErrorMessage
@@ -77,9 +80,11 @@ fun AuthScreen(
     var loginPassword by remember { mutableStateOf("") }
     var showLoginPassword by remember { mutableStateOf(false) }
 
-    // Register state
-    var regDisplayName by remember { mutableStateOf("") }
-    var regUsername by remember { mutableStateOf("") }
+    // Register state (1. نام، نام خانوادگی، گیمرتگ، پلتفرم بازی، ایمیل و رمز عبور)
+    var regFirstName by remember { mutableStateOf("") }
+    var regLastName by remember { mutableStateOf("") }
+    var regGamertag by remember { mutableStateOf("") }
+    var regPlatform by remember { mutableStateOf(PlatformType.PS5) }
     var regEmail by remember { mutableStateOf("") }
     var regPassword by remember { mutableStateOf("") }
     var showRegPassword by remember { mutableStateOf(false) }
@@ -87,8 +92,10 @@ fun AuthScreen(
     // Email confirmation link verification state
     var pendingConfirmationEmail by remember { mutableStateOf<String?>(null) }
     var pendingPassword by remember { mutableStateOf("") }
-    var pendingUsername by remember { mutableStateOf("") }
-    var pendingDisplayName by remember { mutableStateOf("") }
+    var pendingFirstName by remember { mutableStateOf("") }
+    var pendingLastName by remember { mutableStateOf("") }
+    var pendingGamertag by remember { mutableStateOf("") }
+    var pendingPlatform by remember { mutableStateOf(PlatformType.PS5.name) }
     var isEmailVerifiedInSupabase by remember { mutableStateOf(false) }
     var confirmedSessionCandidate by remember { mutableStateOf<SupabaseSessionUser?>(null) }
     var isCheckingConfirmation by remember { mutableStateOf(false) }
@@ -110,8 +117,12 @@ fun AuthScreen(
                 val checkRes = SupabaseClientManager.checkEmailConfirmationStatus(
                     email = emailToCheck,
                     password = pendingPassword,
-                    fallbackUsername = pendingUsername,
-                    fallbackDisplayName = pendingDisplayName
+                    fallbackUsername = pendingGamertag,
+                    fallbackDisplayName = "$pendingFirstName $pendingLastName".trim(),
+                    fallbackFirstName = pendingFirstName,
+                    fallbackLastName = pendingLastName,
+                    fallbackGamertag = pendingGamertag,
+                    fallbackPlatform = pendingPlatform
                 )
                 if (checkRes is SupabaseClientManager.EmailConfirmationCheckResult.Confirmed) {
                     confirmedSessionCandidate = checkRes.session
@@ -136,8 +147,12 @@ fun AuthScreen(
                     val checkRes = SupabaseClientManager.checkEmailConfirmationStatus(
                         email = emailToCheck,
                         password = pendingPassword,
-                        fallbackUsername = pendingUsername,
-                        fallbackDisplayName = pendingDisplayName
+                        fallbackUsername = pendingGamertag,
+                        fallbackDisplayName = "$pendingFirstName $pendingLastName".trim(),
+                        fallbackFirstName = pendingFirstName,
+                        fallbackLastName = pendingLastName,
+                        fallbackGamertag = pendingGamertag,
+                        fallbackPlatform = pendingPlatform
                     )
                     if (checkRes is SupabaseClientManager.EmailConfirmationCheckResult.Confirmed) {
                         confirmedSessionCandidate = checkRes.session
@@ -392,8 +407,12 @@ fun AuthScreen(
                                         val checkRes = SupabaseClientManager.checkEmailConfirmationStatus(
                                             email = confirmingEmail,
                                             password = pendingPassword,
-                                            fallbackUsername = pendingUsername,
-                                            fallbackDisplayName = pendingDisplayName
+                                            fallbackUsername = pendingGamertag,
+                                            fallbackDisplayName = "$pendingFirstName $pendingLastName".trim(),
+                                            fallbackFirstName = pendingFirstName,
+                                            fallbackLastName = pendingLastName,
+                                            fallbackGamertag = pendingGamertag,
+                                            fallbackPlatform = pendingPlatform
                                         )
                                         isCheckingConfirmation = false
                                         when (checkRes) {
@@ -735,19 +754,82 @@ fun AuthScreen(
 
                             AuthTab.REGISTER -> {
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        OutlinedTextField(
+                                            value = regFirstName,
+                                            onValueChange = { if (it.length <= 35) regFirstName = it },
+                                            label = { Text("نام *") },
+                                            leadingIcon = {
+                                                Icon(Icons.Rounded.Person, contentDescription = null, tint = TextSecondary)
+                                            },
+                                            singleLine = true,
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("register_first_name_input")
+                                        )
+                                        OutlinedTextField(
+                                            value = regLastName,
+                                            onValueChange = { if (it.length <= 40) regLastName = it },
+                                            label = { Text("نام خانوادگی *") },
+                                            singleLine = true,
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("register_last_name_input")
+                                        )
+                                    }
+
                                     OutlinedTextField(
-                                        value = regDisplayName,
-                                        onValueChange = { if (it.length <= 50) regDisplayName = it },
-                                        label = { Text("نام و نام خانوادگی / نام مدیر *") },
+                                        value = regGamertag,
+                                        onValueChange = { if (it.length <= 40) regGamertag = it },
+                                        label = { Text("گیمرتگ (Gamer Tag) *") },
+                                        placeholder = { Text("شناسه بازی PSN / Xbox / EA ID") },
                                         leadingIcon = {
-                                            Icon(Icons.Rounded.Badge, contentDescription = null, tint = TextSecondary)
+                                            Icon(Icons.Rounded.SportsEsports, contentDescription = null, tint = InfinityCyan)
                                         },
                                         singleLine = true,
                                         shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .testTag("register_display_name_input")
+                                            .testTag("register_gamertag_input")
                                     )
+
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            text = "پلتفرم بازی *",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = TextSecondary
+                                        )
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            items(PlatformType.playerSelectablePlatforms) { p ->
+                                                val selected = regPlatform == p
+                                                FilterChip(
+                                                    selected = selected,
+                                                    onClick = { regPlatform = p },
+                                                    label = {
+                                                        Text(
+                                                            text = p.shortLabel,
+                                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                                        )
+                                                    },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Gamepad,
+                                                            contentDescription = null,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    },
+                                                    colors = FilterChipDefaults.filterChipColors(
+                                                        selectedContainerColor = TmRoyalBlue,
+                                                        selectedLabelColor = Color.White,
+                                                        selectedLeadingIconColor = Color.White
+                                                    ),
+                                                    modifier = Modifier.testTag("register_platform_${p.name.lowercase()}")
+                                                )
+                                            }
+                                        }
+                                    }
 
                                     OutlinedTextField(
                                         value = regEmail,
@@ -763,21 +845,6 @@ fun AuthScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("register_email_input")
-                                    )
-
-                                    OutlinedTextField(
-                                        value = regUsername,
-                                        onValueChange = { if (it.length <= 32) regUsername = it },
-                                        label = { Text("نام کاربری (اختیاری)") },
-                                        placeholder = { Text("manager_tm") },
-                                        leadingIcon = {
-                                            Icon(Icons.Rounded.AlternateEmail, contentDescription = null, tint = TextSecondary)
-                                        },
-                                        singleLine = true,
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("register_username_input")
                                     )
 
                                     OutlinedTextField(
@@ -808,12 +875,21 @@ fun AuthScreen(
 
                                     Button(
                                         onClick = {
-                                            val cleanDisplay = regDisplayName.trim()
+                                            val cleanFirst = regFirstName.trim()
+                                            val cleanLast = regLastName.trim()
+                                            val cleanGamertag = regGamertag.trim()
                                             val cleanEmail = regEmail.trim().lowercase()
-                                            val cleanUser = regUsername.trim().lowercase()
 
-                                            if (cleanDisplay.length < 2) {
-                                                errorMessage = "نام نمایشی باید حداقل ۲ کاراکتر باشد."
+                                            if (cleanFirst.length < 2) {
+                                                errorMessage = "لطفاً نام خود را وارد کنید (حداقل ۲ کاراکتر)."
+                                                return@Button
+                                            }
+                                            if (cleanLast.length < 2) {
+                                                errorMessage = "لطفاً نام خانوادگی خود را وارد کنید (حداقل ۲ کاراکتر)."
+                                                return@Button
+                                            }
+                                            if (cleanGamertag.length < 2) {
+                                                errorMessage = "لطفاً گیمرتگ (Gamer Tag) خود را وارد کنید."
                                                 return@Button
                                             }
                                             if (!cleanEmail.contains("@") || !cleanEmail.contains(".")) {
@@ -834,8 +910,11 @@ fun AuthScreen(
                                                         val outcome = SupabaseClientManager.signUpWithCredentials(
                                                             context = context,
                                                             email = cleanEmail,
-                                                            username = cleanUser,
-                                                            displayName = cleanDisplay,
+                                                            username = cleanGamertag,
+                                                            firstName = cleanFirst,
+                                                            lastName = cleanLast,
+                                                            gamertag = cleanGamertag,
+                                                            platform = regPlatform,
                                                             password = regPassword
                                                         )
                                                     ) {
@@ -847,8 +926,10 @@ fun AuthScreen(
                                                             isLoading = false
                                                             pendingConfirmationEmail = outcome.email
                                                             pendingPassword = regPassword
-                                                            pendingUsername = cleanUser
-                                                            pendingDisplayName = cleanDisplay
+                                                            pendingFirstName = cleanFirst
+                                                            pendingLastName = cleanLast
+                                                            pendingGamertag = cleanGamertag
+                                                            pendingPlatform = regPlatform.name
                                                             isEmailVerifiedInSupabase = false
                                                             confirmedSessionCandidate = null
                                                             resendCooldownSeconds = 60
@@ -882,7 +963,7 @@ fun AuthScreen(
                                         } else {
                                             Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(20.dp))
                                             Spacer(Modifier.width(8.dp))
-                                            Text("ایجاد حساب کاربری", fontWeight = FontWeight.Bold)
+                                            Text("ثبت‌نام در پلتفرم TMPROCLUBS", fontWeight = FontWeight.Bold)
                                         }
                                     }
                                 }
